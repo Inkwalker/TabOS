@@ -1,0 +1,4 @@
+{
+    name = "PICO-8",
+    file_extensions = {".p8"},
+}
