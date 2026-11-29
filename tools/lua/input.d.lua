@@ -14,11 +14,11 @@
 ---@field pressed integer Bit mask of buttons pressed since the previous poll.
 ---@field released integer Bit mask of buttons released since the previous poll.
 
----TabOS touch, USB mouse, keyboard, and IMU input.
+---TabOS touch, USB mouse, combined Tab5 and USB keyboard, and IMU input.
 ---Poll with input.update() before reading each frame. The shell does this for managed apps.
 input = {}
 
----Poll device input, buffer keyboard text, and snapshot mouse input.
+---Snapshot keyboard and mouse input and buffer keyboard text.
 function input.update() end
 
 ---Return active contacts, using the drawing canvas orientation and scale.
@@ -54,7 +54,7 @@ function input.keyr(name) end
 function input.keys() end
 
 ---Return and clear buffered keyboard text; returns "" when empty.
----The buffer holds up to 256 bytes and skips Ctrl and Alt combinations.
+---The buffer holds up to 256 bytes and skips Ctrl, Alt, and GUI combinations.
 ---@return string text
 function input.txt() end
 

@@ -16,8 +16,6 @@ struct MouseReport {
 
 class MouseReportLayout {
 public:
-    static constexpr unsigned max_report_bytes = 1024;
-
     bool parse(std::span<const uint8_t> descriptor);
     void use_boot_protocol();
     bool decode(std::span<const uint8_t> data, MouseReport& report) const;

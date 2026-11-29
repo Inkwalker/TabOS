@@ -11,8 +11,7 @@ enum class BootProtocol { none, keyboard, mouse };
 enum class Event { connected, disconnected, transfer_error };
 
 struct Handler {
-    // Generic interfaces are inspected by every available handler. For boot
-    // interfaces, only handlers for the advertised role are considered.
+    // The advertised boot role is used when falling back to Boot Protocol.
     BootProtocol boot_protocol;
     // Configure an idle handler and return true if the descriptor matches.
     bool (*parse_descriptor)(std::span<const uint8_t>);

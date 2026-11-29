@@ -1,5 +1,7 @@
 #include "hid.hpp"
+#include "report_descriptor.hpp"
 
+#include "input/usb_keyboard.hpp"
 #include "input/usb_mouse.hpp"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -16,7 +18,6 @@ namespace {
 
 constexpr const char* tag = "usb_hid";
 constexpr UBaseType_t event_priority = 5;
-constexpr unsigned max_report_bytes = 1024;
 
 struct Binding {
     const Handler& handler;
@@ -25,6 +26,7 @@ struct Binding {
 
 Binding bindings[] = {
     {input::usb_mouse_handler},
+    {input::usb_keyboard_handler},
 };
 
 struct Connection {
@@ -35,10 +37,9 @@ struct Connection {
 QueueHandle_t connections;
 TaskHandle_t setup_task;
 
-bool accepts(const Binding& binding, BootProtocol protocol)
+bool available(const Binding& binding)
 {
-    return !binding.device.load()
-        && (protocol == BootProtocol::none || binding.handler.boot_protocol == protocol);
+    return !binding.device.load();
 }
 
 void close_interface(hid_host_device_handle_t device)
@@ -110,7 +111,7 @@ void open_interface(Connection connection)
     esp_err_t status = ESP_ERR_NOT_SUPPORTED;
     for (std::size_t i = 0; i < selected.size(); ++i) {
         const auto& binding = bindings[i];
-        if (!accepts(binding, boot_protocol)) {
+        if (!available(binding)) {
             continue;
         }
         if (descriptor && binding.handler.parse_descriptor({descriptor, length})) {
@@ -118,6 +119,7 @@ void open_interface(Connection connection)
             status = ESP_OK;
         }
         if (fallback == selected.size() && boot_protocol != BootProtocol::none
+            && binding.handler.boot_protocol == boot_protocol
             && binding.handler.use_boot_protocol) {
             fallback = i;
         }
@@ -152,10 +154,9 @@ void open_interface(Connection connection)
     }
 }
 
-bool has_available_handler(BootProtocol protocol)
+bool has_available_handler()
 {
-    return std::any_of(std::begin(bindings), std::end(bindings),
-                       [protocol](const Binding& binding) { return accepts(binding, protocol); });
+    return std::any_of(std::begin(bindings), std::end(bindings), available);
 }
 
 void handle_connections(void*)
@@ -163,7 +164,7 @@ void handle_connections(void*)
     Connection connection;
     while (true) {
         if (xQueueReceive(connections, &connection, portMAX_DELAY) == pdTRUE
-            && has_available_handler(connection.boot_protocol)) {
+            && has_available_handler()) {
             open_interface(connection);
         }
     }
@@ -184,7 +185,7 @@ void device_event(hid_host_device_handle_t device, hid_host_driver_event_t event
         }
     }
     const Connection connection{device, protocol};
-    if (has_available_handler(protocol) && xQueueSend(connections, &connection, 0) != pdTRUE) {
+    if (has_available_handler() && xQueueSend(connections, &connection, 0) != pdTRUE) {
         ESP_LOGW(tag, "USB HID connection queue is full");
     }
 }

@@ -1,4 +1,6 @@
 #include "input.hpp"
+#include "keyboard_state.hpp"
+#include "usb_keyboard.hpp"
 #include "usb_mouse.hpp"
 
 #include "esp_timer.h"
@@ -9,7 +11,6 @@
 #include "utility/hid_keycode.hpp"
 
 #include <array>
-#include <bitset>
 #include <string_view>
 
 extern "C" {
@@ -25,15 +26,6 @@ int64_t next_keyboard_attempt = 0;
 constexpr unsigned keyboard_fifo_size = 32;
 constexpr unsigned keyboard_rows = keys::KEY_COUNT / keys::KEY_COL_COUNT;
 
-using KeyCode = uint16_t;
-constexpr KeyCode ctrl_key = 0xE0;
-constexpr KeyCode shift_key = 0xE1;
-constexpr KeyCode alt_key = 0xE2;
-// Dedicated symbol keys share a HID usage with another physical key. Keep
-// them distinct in key state, using their base mapping even when Sym is held.
-constexpr KeyCode dedicated_symbol = 0x100;
-constexpr KeyCode sym_key = 0x200;
-
 struct NamedKey {
     std::string_view name;
     KeyCode code;
@@ -48,10 +40,23 @@ constexpr NamedKey named_keys[] = {
     {"1", 0x1E}, {"2", 0x1F}, {"3", 0x20}, {"4", 0x21}, {"5", 0x22},
     {"6", 0x23}, {"7", 0x24}, {"8", 0x25}, {"9", 0x26}, {"0", 0x27},
     {"enter", 0x28}, {"escape", 0x29}, {"backspace", 0x2A}, {"tab", 0x2B}, {"space", 0x2C},
-    {"-", 0x2D}, {"[", 0x2F}, {"]", 0x30}, {"\\", 0x31}, {";", 0x33}, {"'", 0x34},
-    {"`", 0x35}, {".", 0x37}, {"delete", 0x4C},
+    {"-", 0x2D}, {"=", 0x2E}, {"[", 0x2F}, {"]", 0x30}, {"\\", 0x31},
+    {";", 0x33}, {"'", 0x34}, {"`", 0x35}, {",", 0x36}, {".", 0x37}, {"/", 0x38},
+    {"capslock", 0x39}, {"f1", 0x3A}, {"f2", 0x3B}, {"f3", 0x3C}, {"f4", 0x3D},
+    {"f5", 0x3E}, {"f6", 0x3F}, {"f7", 0x40}, {"f8", 0x41}, {"f9", 0x42},
+    {"f10", 0x43}, {"f11", 0x44}, {"f12", 0x45}, {"printscreen", 0x46},
+    {"scrolllock", 0x47}, {"pause", 0x48}, {"insert", 0x49}, {"home", 0x4A},
+    {"pageup", 0x4B}, {"delete", 0x4C}, {"end", 0x4D}, {"pagedown", 0x4E},
     {"right", 0x4F}, {"left", 0x50}, {"down", 0x51}, {"up", 0x52},
-    {"ctrl", ctrl_key}, {"shift", shift_key}, {"alt", alt_key}, {"sym", sym_key},
+    {"numlock", 0x53}, {"kp_divide", 0x54}, {"kp_multiply", 0x55}, {"kp_subtract", 0x56},
+    {"kp_add", 0x57}, {"kp_enter", 0x58}, {"kp_1", 0x59}, {"kp_2", 0x5A},
+    {"kp_3", 0x5B}, {"kp_4", 0x5C}, {"kp_5", 0x5D}, {"kp_6", 0x5E},
+    {"kp_7", 0x5F}, {"kp_8", 0x60}, {"kp_9", 0x61}, {"kp_0", 0x62}, {"kp_decimal", 0x63},
+    {"menu", 0x65}, {"kp_equal", 0x67},
+    {"f13", 0x68}, {"f14", 0x69}, {"f15", 0x6A}, {"f16", 0x6B}, {"f17", 0x6C},
+    {"f18", 0x6D}, {"f19", 0x6E}, {"f20", 0x6F}, {"f21", 0x70}, {"f22", 0x71},
+    {"f23", 0x72}, {"f24", 0x73},
+    {"ctrl", ctrl_key}, {"shift", shift_key}, {"alt", alt_key}, {"gui", gui_key}, {"sym", sym_key},
     {"!", dedicated_symbol | 0x1E}, {"@", dedicated_symbol | 0x1F},
     {"#", dedicated_symbol | 0x20}, {"$", dedicated_symbol | 0x21},
     {"%", dedicated_symbol | 0x22}, {"^", dedicated_symbol | 0x23},
@@ -60,15 +65,11 @@ constexpr NamedKey named_keys[] = {
     {"_", dedicated_symbol | 0x2D}, {"+", dedicated_symbol | 0x2E},
 };
 
-using KeyBits = std::bitset<sym_key + 1>;
-struct KeyboardFrame {
-    KeyBits held;
-    KeyBits pressed;
-    KeyBits released;
-    KeyBits repeated;
-};
-
+KeyboardState keyboard_state;
 KeyboardFrame keyboard_frame;
+bool keyboard_available = false;
+UsbKeys usb_held;
+UsbKeyboardFrame usb_frame;
 std::array<char, 256> pending_text;
 std::size_t pending_text_size = 0;
 MouseState mouse_frame;
@@ -86,32 +87,51 @@ KeyCode tab5_keycode(uint8_t row, uint8_t col)
     return mapping.keycode | (mapping.modifier ? dedicated_symbol : 0);
 }
 
-void update_keyboard()
+void append_key_text(uint8_t usage, uint8_t modifiers = 0)
 {
-    // Replay events against the pre-update state so modifiers apply in event order.
-    auto held = keyboard->nowBits();
-    keyboard->update();
-    keyboard_frame = {};
-    for (uint8_t row = 0; row < keyboard_rows; ++row) {
-        for (uint8_t col = 0; col < keys::KEY_COL_COUNT; ++col) {
-            const auto index = keys::toKeyIndex(row, col);
-            const bool down = keyboard->nowBits().test(index);
-            const bool pressed = keyboard->pressedBits().test(index);
-            const bool released = keyboard->releasedBits().test(index);
-            if (down || pressed || released) {
-                const auto code = tab5_keycode(row, col);
-                keyboard_frame.held.set(code, down);
-                keyboard_frame.pressed.set(code, pressed);
-                keyboard_frame.released.set(code, released);
-                keyboard_frame.repeated.set(code, down && !keys::isModifierKey(row, col)
-                    && keyboard->repeatingBits().test(index));
+    if (keyboard_state.held(ctrl_key) || keyboard_state.held(alt_key) || keyboard_state.held(gui_key)) {
+        return;
+    }
+    if (keyboard_state.held(shift_key)) {
+        modifiers |= 0x02;
+    }
+    const auto character = keys::hidUsageToChar(usage, modifiers);
+    if (character && pending_text_size < pending_text.size()) {
+        pending_text[pending_text_size++] = character;
+    }
+}
+
+void update_usb_keyboard()
+{
+    poll_usb_keyboard(usb_frame);
+    for (unsigned i = 0; i < usb_frame.count; ++i) {
+        const auto& [raw, time_us] = usb_frame.samples[i];
+        const auto right_modifiers = UsbKeys(0xf0) << ctrl_key;
+        const auto held = (raw & ~right_modifiers) | ((raw & right_modifiers) >> 4);
+        const auto changed = held ^ usb_held;
+        usb_held = held;
+
+        // Apply modifiers before evaluating text from the same HID report.
+        for (KeyCode code = ctrl_key; code <= gui_key; ++code) {
+            keyboard_state.set(KeyboardState::Source::usb, code, held.test(code), time_us);
+        }
+        for (KeyCode code = 4; code < held.size(); ++code) {
+            if (changed.test(code) && (code < ctrl_key || code > gui_key)
+                && keyboard_state.set(KeyboardState::Source::usb, code, held.test(code), time_us)) {
+                append_key_text(code);
             }
         }
     }
+}
+
+void update_tab5_keyboard()
+{
+    keyboard->update();
+    const auto now = esp_timer_get_time();
     while (!keyboard->empty()) {
         const auto event = keyboard->oldest();
         keyboard->discard();
-        if (event.type != keys::EventType::Key) {
+        if (event.type != keys::EventType::Key || event.repeat) {
             continue;
         }
 
@@ -119,19 +139,20 @@ void update_keyboard()
         if (row >= keyboard_rows || col >= keys::KEY_COL_COUNT) {
             continue;
         }
-        held.set(keys::toKeyIndex(row, col), pressed);
-        if (!pressed || keys::isModifierKey(row, col) || held.test(keys::KIDX_CTRL) || held.test(keys::KIDX_ALT)) {
-            continue;
+        if (keyboard_state.set(KeyboardState::Source::tab5, tab5_keycode(row, col), pressed, now)
+            && !keys::isModifierKey(row, col)) {
+            const auto mapping = keyboard_state.held(sym_key)
+                ? keys::keyMatrixToHidSym(row, col)
+                : keys::keyMatrixToHidBase(row, col);
+            append_key_text(mapping.keycode, mapping.modifier);
         }
+    }
 
-        const auto mapping = held.test(keys::KIDX_SYM)
-            ? keys::keyMatrixToHidSym(row, col)
-            : keys::keyMatrixToHidBase(row, col);
-        constexpr uint8_t left_shift = 0x02;
-        const auto modifier = mapping.modifier | (held.test(keys::KIDX_AA) ? left_shift : 0);
-        const auto character = keys::hidUsageToChar(mapping.keycode, modifier);
-        if (character && pending_text_size < pending_text.size()) {
-            pending_text[pending_text_size++] = character;
+    // Reconcile held keys if the built-in event FIFO overflowed.
+    for (uint8_t row = 0; row < keyboard_rows; ++row) {
+        for (uint8_t col = 0; col < keys::KEY_COL_COUNT; ++col) {
+            keyboard_state.set(KeyboardState::Source::tab5, tab5_keycode(row, col),
+                               keyboard->nowBits().test(keys::toKeyIndex(row, col)), now);
         }
     }
 }
@@ -148,18 +169,18 @@ int update(lua_State*)
             auto config = device->component_config();
             config.stored_size = keyboard_fifo_size;
             device->component_config(config);
-            auto keyboard_config = device->config();
-            keyboard_config.repeat_initial_ms = 400;
-            keyboard_config.repeat_rate_ms = 50;
-            device->config(keyboard_config);
             if (device->begin()) {
                 keyboard = device;
             }
         }
     }
+    update_usb_keyboard();
     if (keyboard) {
-        update_keyboard();
+        update_tab5_keyboard();
     }
+    keyboard_frame = keyboard_state.poll(esp_timer_get_time());
+    keyboard_available = keyboard || usb_frame.connected
+        || keyboard_frame.pressed.any() || keyboard_frame.released.any();
     mouse_frame = poll_mouse();
     return 0;
 }
@@ -231,7 +252,7 @@ template <KeyBits KeyboardFrame::*bits>
 int key_state(lua_State* state)
 {
     const auto code = check_keycode(state);
-    if (keyboard) lua_pushboolean(state, (keyboard_frame.*bits).test(code));
+    if (keyboard_available) lua_pushboolean(state, (keyboard_frame.*bits).test(code));
     else lua_pushnil(state);
     return 1;
 }
@@ -241,7 +262,7 @@ int key_press(lua_State* state)
     const auto code = check_keycode(state);
     if (!lua_isnoneornil(state, 2)) luaL_checktype(state, 2, LUA_TBOOLEAN);
     const bool include_repeat = lua_isnoneornil(state, 2) || lua_toboolean(state, 2);
-    if (keyboard) {
+    if (keyboard_available) {
         lua_pushboolean(state, keyboard_frame.pressed.test(code)
             || (include_repeat && keyboard_frame.repeated.test(code)));
     } else {
