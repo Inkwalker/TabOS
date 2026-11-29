@@ -2,54 +2,32 @@ local KeyboardManager = {}
 KeyboardManager.__index = KeyboardManager
 
 local arrows = {"left", "right", "up", "down"}
-local repeat_delay, repeat_interval = 0.4, 0.05
 
 function KeyboardManager.new(actions)
-    return setmetatable({actions = actions, time = 0, repeat_at = {}}, KeyboardManager)
+    return setmetatable({actions = actions}, KeyboardManager)
 end
 
-function KeyboardManager:reset_repeat()
-    for name in pairs(self.repeat_at) do self.repeat_at[name] = nil end
-end
-
-local function arrow_pressed(keyboard, name)
-    local held = input.key(name)
-    if input.keyp(name) then
-        keyboard.repeat_at[name] = held and keyboard.time + repeat_delay or nil
-        return true
-    end
-    local next_press = keyboard.repeat_at[name]
-    if not held then
-        keyboard.repeat_at[name] = nil
-    elseif next_press and keyboard.time >= next_press then
-        keyboard.repeat_at[name] = keyboard.time + repeat_interval
-        return true
-    end
-    return false
-end
-
-function KeyboardManager:update(dt)
-    self.time = self.time + dt
+function KeyboardManager:update()
     local text = input.txt()
-    if input.keyp("escape") then
+    if input.keyp("escape", false) then
         self.actions.suspend()
         return true
     end
     local control = input.key("ctrl")
     if control then
-        if input.keyp("o") then
+        if input.keyp("o", false) then
             self.actions.open()
             return true
         end
-        if input.keyp("s") then
+        if input.keyp("s", false) then
             self.actions.save()
             return true
         end
-        if input.keyp("z") then
+        if input.keyp("z", false) then
             self.actions.undo()
             return true
         end
-        if input.keyp("y") then
+        if input.keyp("y", false) then
             self.actions.redo()
             return true
         end
@@ -60,7 +38,7 @@ function KeyboardManager:update(dt)
     local draw_held = input.key("`")
         and not (control or input.key("alt") or input.key("sym") or input.key("shift"))
     for _, name in ipairs(arrows) do
-        if arrow_pressed(self, name) then
+        if input.keyp(name) then
             self.actions.tool_key(name, draw_held)
             handled = true
         end

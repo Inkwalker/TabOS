@@ -4,10 +4,12 @@ local modifiers = {sym = true, shift = true, ctrl = true, alt = true}
 -- Suppress keys held across an ownership change until they have been released.
 function Gate.new(raw)
     local blocked = {}
+    local repeats_blocked = {}
     local touch_blocked = true
     local gate = setmetatable({}, {__index = raw})
     function gate.reset()
         blocked = {}
+        repeats_blocked = {}
         touch_blocked = true
         local held = raw.keys()
         for _, key in ipairs(held) do blocked[key] = true end
@@ -18,15 +20,25 @@ function Gate.new(raw)
         for key in pairs(blocked) do
             if not raw.key(key) then blocked[key] = nil end
         end
+        for key in pairs(repeats_blocked) do
+            if not raw.key(key) then repeats_blocked[key] = nil end
+        end
     end
     function gate.touch()
         if touch_blocked then return {} end
         return raw.touch()
     end
-    for _, name in ipairs({"key", "keyp", "keyr"}) do
+    for _, name in ipairs({"key", "keyr"}) do
         gate[name] = function(key)
             return not blocked[key] and raw[name](key)
         end
+    end
+    function gate.keyp(key, include_repeat)
+        return not blocked[key] and raw.keyp(key, not repeats_blocked[key] and include_repeat)
+    end
+    function gate.reset_repeats()
+        local held = raw.keys()
+        for _, key in ipairs(held) do repeats_blocked[key] = true end
     end
     local function visible(keys)
         local result = {}

@@ -14,7 +14,7 @@ function DesktopCustomization.new(colors)
 end
 
 function DesktopCustomization:key_action(input)
-    if input.keyp("escape") then return {cancel_menu = true} end
+    if input.keyp("escape", false) then return {cancel_menu = true} end
 end
 
 function DesktopCustomization:draw()

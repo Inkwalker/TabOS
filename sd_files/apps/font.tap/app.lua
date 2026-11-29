@@ -545,12 +545,12 @@ local function handle_touch(dt)
 end
 
 local function handle_keys(text)
-    if input.keyp("escape") then
+    if input.keyp("escape", false) then
         if modal then close_modal() else os.suspend() end
     elseif modal then
-        if modal.kind ~= "confirm" and input.keyp("backspace") then
+        if modal.kind ~= "confirm" and input.keyp("backspace", false) then
             erase_entry()
-        elseif input.keyp("enter") then
+        elseif input.keyp("enter", false) then
             if modal.kind == "preview" then append_preview("\n") else accept_modal() end
         elseif modal.kind == "preview" then
             local room = modal.replace and 60 or 60 - #modal.sample
@@ -560,14 +560,14 @@ local function handle_keys(text)
             for digit in text:upper():gmatch(pattern) do pad_digit(digit) end
         end
     elseif input.key("ctrl") then
-        if input.keyp("o") then picker("open", open_font)
-        elseif input.keyp("s") then
+        if input.keyp("o", false) then picker("open", open_font)
+        elseif input.keyp("s", false) then
             if input.key("alt") then save_as() else save() end
         end
-    elseif input.keyp("up") then select_glyph(selected - 1)
-    elseif input.keyp("down") then select_glyph(selected + 1)
-    elseif input.keyp("left") then pan(-1, 0)
-    elseif input.keyp("right") then pan(1, 0)
+    elseif input.keyp("up", false) then select_glyph(selected - 1)
+    elseif input.keyp("down", false) then select_glyph(selected + 1)
+    elseif input.keyp("left", false) then pan(-1, 0)
+    elseif input.keyp("right", false) then pan(1, 0)
     end
 end
 

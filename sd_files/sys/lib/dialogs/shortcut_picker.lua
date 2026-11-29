@@ -29,7 +29,7 @@ function ShortcutPicker.new(apps, colors)
 end
 
 function ShortcutPicker:key_action(input)
-    if input.keyp("escape") then return {cancel_menu = true} end
+    if input.keyp("escape", false) then return {cancel_menu = true} end
 end
 
 function ShortcutPicker:draw()

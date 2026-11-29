@@ -1,7 +1,6 @@
 local path = ...
 local Tabs = require("tabs")
 local View = require("view")
-local Keyboard = require("keyboard")
 local Files = require("files")
 local Find = require("find")
 local Document = require("document")
@@ -9,7 +8,7 @@ local Recovery = require("recovery")
 local Suspension = require("suspension")
 
 local state = {tabs = Tabs.new(), find = Find.new(), mode = "edit", first_tab = 1, blink = 0, folder = "/sd"}
-local keyboard = Keyboard.new()
+local elapsed = 0
 local recovery = Recovery.new()
 local touch_id, touch_target, gesture
 local long_press_time, drag_threshold = 0.5, 3
@@ -23,7 +22,7 @@ local function change_mode(mode)
     touch_target, gesture = nil, nil
     local tab = state.tabs:current()
     if tab then tab.document:break_group() end
-    keyboard:reset_repeat()
+    input.reset_repeats()
 end
 
 local function reveal_tab()
@@ -35,7 +34,7 @@ local function reveal_tab()
     touch_target, gesture = nil, nil
     local tab = state.tabs:current()
     if tab then tab.document:break_group() end
-    keyboard:reset_repeat()
+    input.reset_repeats()
 end
 
 local function report(err)
@@ -50,8 +49,8 @@ local function recovery_result(ok, detail)
 end
 
 local function flush_recovery(drafts, discarded)
-    local ok, detail = recovery:flush(state.tabs, keyboard.time, drafts, discarded)
-    recovery.retry_at = ok and 0 or keyboard.time + 2
+    local ok, detail = recovery:flush(state.tabs, elapsed, drafts, discarded)
+    recovery.retry_at = ok and 0 or elapsed + 2
     recovery_result(ok, detail)
     return ok
 end
@@ -533,7 +532,7 @@ local function touch_action()
         local action, pending = touch_target, gesture
         touch_id, touch_target, gesture = nil, nil, nil
         if pending and pending.phase == "waiting" then
-            pending.word = keyboard.time - pending.started >= long_press_time
+            pending.word = elapsed - pending.started >= long_press_time
             return "place", pending
         end
         return action
@@ -544,7 +543,7 @@ local function touch_action()
         if touch_target == "viewport" then
             local doc = state.tabs:current().document
             gesture = {phase = "waiting", x = touch.x, y = touch.y, top = doc.top, left = doc.left,
-                started = keyboard.time, last_x = touch.x, last_y = touch.y}
+                started = elapsed, last_x = touch.x, last_y = touch.y}
             touch_target = nil
         end
         return
@@ -566,7 +565,7 @@ local function touch_action()
         if math.max(math.abs(dx), math.abs(dy)) > drag_threshold then
             gesture.phase = "drag"
             gesture.vertical = math.abs(dy) >= math.abs(dx)
-        elseif keyboard.time - gesture.started >= long_press_time then
+        elseif elapsed - gesture.started >= long_press_time then
             gesture.phase, gesture.word = "held", true
             return "place", gesture
         end
@@ -579,32 +578,32 @@ end
 
 local function dialog_keys(text)
     local prompt = state.dialog
-    if Keyboard.pressed("enter") then
+    if input.keyp("enter", false) then
         perform(prompt.buttons[prompt.row][2])
         return true
     end
     for _, button in ipairs(prompt.buttons) do
         if text:lower() == button[3] then perform(button[2]); return true end
     end
-    if Keyboard.pressed("left") then prompt.row = math.max(1, prompt.row - 1); return true end
-    if Keyboard.pressed("right") then prompt.row = math.min(#prompt.buttons, prompt.row + 1); return true end
-    if Keyboard.pressed("up") then perform("dialog_previous"); return true end
-    if Keyboard.pressed("down") then perform("dialog_next"); return true end
+    if input.keyp("left", false) then prompt.row = math.max(1, prompt.row - 1); return true end
+    if input.keyp("right", false) then prompt.row = math.min(#prompt.buttons, prompt.row + 1); return true end
+    if input.keyp("up", false) then perform("dialog_previous"); return true end
+    if input.keyp("down", false) then perform("dialog_next"); return true end
     return false
 end
 
 local function find_keys(text)
     local find = state.find
     local query, caret = find.query, find.caret
-    if keyboard:repeat_press("left") then find:move(-1) end
-    if keyboard:repeat_press("right") then find:move(1) end
-    if keyboard:repeat_press("backspace") and not Keyboard.pressed("backspace")
+    if input.keyp("left") then find:move(-1) end
+    if input.keyp("right") then find:move(1) end
+    if input.keyp("backspace") and not input.keyp("backspace", false)
         and not text:find("\b", 1, true) then
         text = text .. "\b"
     end
-    if keyboard:repeat_press("delete") then text = text .. "\127" end
+    if input.keyp("delete") then text = text .. "\127" end
 
-    local backwards = Keyboard.down("shift")
+    local backwards = input.key("shift")
     local offset, searched = 1, false
     while offset <= #text do
         local enter = text:find("[\r\n]", offset)
@@ -616,7 +615,7 @@ local function find_keys(text)
         searched = true
         offset = enter + (text:sub(enter, enter + 1) == "\r\n" and 2 or 1)
     end
-    if not searched and Keyboard.pressed("enter") then
+    if not searched and input.keyp("enter", false) then
         find_match(backwards)
         searched = true
     end
@@ -624,21 +623,21 @@ local function find_keys(text)
 end
 
 local function modal_keys(text)
-    if Keyboard.down("ctrl") or Keyboard.down("alt") then return false end
+    if input.key("ctrl") or input.key("alt") then return false end
     local mode = state.mode
     if mode == "menu" then
-        if Keyboard.pressed("enter") then perform(View.menu_action(state.menu_row)); return true end
-        local step = Keyboard.pressed("up") and -1 or (Keyboard.pressed("down") and 1 or 0)
+        if input.keyp("enter", false) then perform(View.menu_action(state.menu_row)); return true end
+        local step = input.keyp("up", false) and -1 or (input.keyp("down", false) and 1 or 0)
         if step ~= 0 then
             state.menu_row = (state.menu_row - 1 + step) % View.menu_rows + 1
             return true
         end
     elseif mode == "tabs" then
-        if Keyboard.pressed("up") then set_tab_row(state.tab_row - 1); return true end
-        if Keyboard.pressed("down") then set_tab_row(state.tab_row + 1); return true end
-        if Keyboard.pressed("left") then perform("path_previous"); return true end
-        if Keyboard.pressed("right") then perform("path_next"); return true end
-        if Keyboard.pressed("enter") and state.tab_row > 0 then perform("activate"); return true end
+        if input.keyp("up", false) then set_tab_row(state.tab_row - 1); return true end
+        if input.keyp("down", false) then set_tab_row(state.tab_row + 1); return true end
+        if input.keyp("left", false) then perform("path_previous"); return true end
+        if input.keyp("right", false) then perform("path_next"); return true end
+        if input.keyp("enter", false) and state.tab_row > 0 then perform("activate"); return true end
     elseif mode == "dialog" then
         return dialog_keys(text)
     elseif mode == "find" then
@@ -648,26 +647,26 @@ local function modal_keys(text)
 end
 
 local function editor_keys(text)
-    local ctrl, alt = Keyboard.down("ctrl"), Keyboard.down("alt")
-    if ctrl and Keyboard.pressed("tab") then
+    local ctrl, alt = input.key("ctrl"), input.key("alt")
+    if ctrl and input.keyp("tab", false) then
         state.tabs:cycle(alt and -1 or 1)
         report(nil)
         reveal_tab()
         return true
     end
-    if ctrl and not alt and Keyboard.pressed("n") then
+    if ctrl and not alt and input.keyp("n", false) then
         create_tab()
         return true
     end
-    if ctrl and not alt and Keyboard.pressed("w") then
+    if ctrl and not alt and input.keyp("w", false) then
         perform("close")
         return true
     end
-    if ctrl and not alt and Keyboard.pressed("o") then
+    if ctrl and not alt and input.keyp("o", false) then
         perform("open")
         return true
     end
-    if ctrl and Keyboard.pressed("s") then
+    if ctrl and input.keyp("s", false) then
         perform(alt and "save_as" or "save")
         return true
     end
@@ -678,7 +677,7 @@ local function editor_keys(text)
     local redraw = false
     if ctrl and not alt then
         for _, shortcut in ipairs(shortcuts) do
-            if Keyboard.pressed(shortcut[1]) then
+            if input.keyp(shortcut[1], false) then
                 perform(shortcut[2])
                 return true
             end
@@ -686,14 +685,14 @@ local function editor_keys(text)
     end
     if not ctrl and not alt then
         -- Enter, Tab and Backspace already arrive in FIFO order. Only add
-        -- repeats for Backspace and matrix events for the unbuffered Delete.
-        if keyboard:repeat_press("backspace") and not Keyboard.pressed("backspace")
+        -- repeats for Backspace and key presses or repeats for Delete.
+        if input.keyp("backspace") and not input.keyp("backspace", false)
             and not text:find("\b", 1, true) then
             text = text .. "\b"
         end
-        if keyboard:repeat_press("delete") then text = text .. "\127" end
+        if input.keyp("delete") then text = text .. "\127" end
         if text ~= "" then
-            local _, err = doc:edit(text, keyboard.time)
+            local _, err = doc:edit(text, elapsed)
             report(err)
             if not err then View.reveal_caret(doc) end
             redraw = true
@@ -701,11 +700,11 @@ local function editor_keys(text)
     end
     if not alt then
         for _, direction in ipairs(directions) do
-            if keyboard:repeat_press(direction) then
+            if input.keyp(direction) then
                 local move = direction
                 if ctrl and direction == "left" then move = "line_start"
                 elseif ctrl and direction == "right" then move = "line_end" end
-                doc:move(move, ctrl and View.rows or 1, Keyboard.down("shift"))
+                doc:move(move, ctrl and View.rows or 1, input.key("shift"))
                 View.reveal_caret(doc)
                 redraw = true
             end
@@ -722,7 +721,7 @@ function save_state()
     if state.launch or (state.dialog and state.dialog.back == "wait") then
         return nil, "Finish the current recovery decision before suspending"
     end
-    local ok, detail = recovery:checkpoint(state.tabs, keyboard.time)
+    local ok, detail = recovery:checkpoint(state.tabs, elapsed)
     if not ok then
         recovery_result(false, detail)
         View.draw(state)
@@ -756,7 +755,7 @@ end
 
 function update(dt)
     local text = input.txt()
-    keyboard:advance(dt)
+    elapsed = elapsed + dt
     local action, pending = touch_action()
     local caret_visible = state.blink < 0.5
     state.blink = (state.blink + dt) % 1
@@ -765,7 +764,7 @@ function update(dt)
         state.message_time = state.message_time - dt
         if state.message_time <= 0 then report(nil); redraw = true end
     end
-    if Keyboard.pressed("escape") then
+    if input.keyp("escape", false) then
         local back = state.mode == "dialog" and state.dialog.back or "back"
         perform(state.mode == "edit" and "menu" or back)
         redraw = true
@@ -793,7 +792,7 @@ function update(dt)
     end
     -- Recovery prompts and exit retries hold decisions that are not yet published.
     if not state.launch and not (state.dialog and state.dialog.back == "wait") then
-        local ok, detail = recovery:update(state.tabs, keyboard.time)
+        local ok, detail = recovery:update(state.tabs, elapsed)
         if ok ~= nil or detail then redraw = recovery_result(ok, detail) or redraw end
     end
     if redraw then View.draw(state) end

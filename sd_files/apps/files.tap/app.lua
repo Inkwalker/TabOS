@@ -334,27 +334,12 @@ local function advance_operation(answer, remaining)
     end
 end
 
-local repeat_at = {}
-
 local function pressed(name)
-    return input.keyp(name)
+    return input.keyp(name, false)
 end
 
 local function held(name)
     return input.key(name)
-end
-
-local function repeat_press(name)
-    if pressed(name) then
-        repeat_at[name] = state.clock + 0.4
-        return true
-    end
-    if not held(name) then
-        repeat_at[name] = nil
-    elseif repeat_at[name] and state.clock >= repeat_at[name] then
-        repeat_at[name] = state.clock + 0.07
-        return true
-    end
 end
 
 local function edit_text(prompt, text)
@@ -373,7 +358,7 @@ local function dialog_keys(text)
     local prompt = state.dialog
     if pressed("escape") then prompt.cancel(); return true end
     if prompt.text then
-        if repeat_press("backspace") and not text:find("\b", 1, true) then text = text .. "\b" end
+        if input.keyp("backspace") and not text:find("\b", 1, true) then text = text .. "\b" end
         edit_text(prompt, text)
         if pressed("enter") then prompt.accept(); return true end
         return #text > 0
@@ -420,7 +405,7 @@ local function list_keys(text)
     end
     if ctrl and pressed("left") then show_highlight(1); return true end
     if ctrl and pressed("right") then show_highlight(#state.entries); return true end
-    local direction = repeat_press("up") and -1 or repeat_press("down") and 1
+    local direction = input.keyp("up") and -1 or input.keyp("down") and 1
     if direction then
         local previous = state.highlight
         show_highlight(previous + direction * (ctrl and View.rows or 1))

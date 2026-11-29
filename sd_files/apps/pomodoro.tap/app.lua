@@ -147,7 +147,7 @@ end
 function update(dt)
     local previous_status, previous_pressed = status, pressed
     elapse(dt)
-    if input.keyp("escape") then
+    if input.keyp("escape", false) then
         os.suspend()
         return
     end

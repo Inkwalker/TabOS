@@ -86,8 +86,8 @@ function init()
 end
 
 function update(dt)
-    if input.keyp("escape") then os.exit(); return end
-    local waveform_changed = input.keyp("tab") -- Tab on the Tab5 keyboard.
+    if input.keyp("escape", false) then os.exit(); return end
+    local waveform_changed = input.keyp("tab", false) -- Tab on the Tab5 keyboard.
     if waveform_changed then
         waveform_index = waveform_index % #waveforms + 1
         for voice, note in ipairs(voices) do

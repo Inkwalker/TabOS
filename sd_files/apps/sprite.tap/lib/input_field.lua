@@ -35,7 +35,7 @@ end
 
 function InputField:update()
     local text = input.txt()
-    if input.keyp("backspace") and not text:find("\b", 1, true) then text = text .. "\b" end
+    if input.keyp("backspace", false) and not text:find("\b", 1, true) then text = text .. "\b" end
     local value = self.value
     for char in text:gmatch(".") do
         if char == "\b" or char:match(self.accept) then

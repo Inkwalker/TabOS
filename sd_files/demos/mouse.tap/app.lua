@@ -89,7 +89,7 @@ function init()
 end
 
 function update(dt)
-    if input.keyp("escape") then
+    if input.keyp("escape", false) then
         os.exit()
         return
     end

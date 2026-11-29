@@ -286,8 +286,8 @@ function init()
 end
 
 function update(dt)
-    if keyp("escape") then os.exit(); return end
-    if keyp("r") then -- R
+    if keyp("escape", false) then os.exit(); return end
+    if keyp("r", false) then -- R
         px, py, angle = 3.5, 3.5, 0
         vx, vy = 0, 0
     elseif read_mouse then

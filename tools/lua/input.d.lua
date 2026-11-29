@@ -34,10 +34,14 @@ function input.mouse() end
 ---@return boolean? held
 function input.key(name) end
 
----Return whether a key was pressed in the latest poll, or nil if unavailable.
+---Return whether a key was pressed or repeated in the latest poll, or nil if unavailable.
 ---@param name string Key name.
+---@param include_repeat? boolean Pass false for the initial press only. Defaults to true.
 ---@return boolean? pressed
-function input.keyp(name) end
+function input.keyp(name, include_repeat) end
+
+---Suppress repeats from currently held keys until they are released. Available in managed apps.
+function input.reset_repeats() end
 
 ---Return whether a key was released in the latest poll, or nil if unavailable.
 ---@param name string Key name.

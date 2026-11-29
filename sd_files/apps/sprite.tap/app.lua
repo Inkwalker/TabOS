@@ -319,16 +319,16 @@ function init(saved, explicit_args)
     Checkpoint.clear(checkpoint_root)
 end
 
-function update(dt)
+function update()
     local contacts = input.touch()
     local touch = contacts[1]
     local press = not touch_held and touch or nil
     touch_held = touch ~= nil
     if new_sprite_dialog:update(press) or menu:update_popup(press) then
-        keyboard:reset_repeat()
+        input.reset_repeats()
         return
     end
-    if keyboard:update(dt) then press = nil end
+    if keyboard:update() then press = nil end
     if menu:press(press, document ~= nil) then
         tools:cancel_drag()
         draw()

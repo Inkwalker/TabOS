@@ -31,10 +31,10 @@ function OpenWith.new(request, colors)
 end
 
 function OpenWith:key_action(input)
-    if input.keyp("escape") then return {cancel_chooser = true} end
-    if input.keyp("enter") then return {open_choice = "once"} end
-    local up = input.keyp("up")
-    if up or input.keyp("down") then
+    if input.keyp("escape", false) then return {cancel_chooser = true} end
+    if input.keyp("enter", false) then return {open_choice = "once"} end
+    local up = input.keyp("up", false)
+    if up or input.keyp("down", false) then
         local direction = up and -1 or 1
         return {candidate = math.max(1, math.min(#self.request.candidates, self.selected + direction))}
     end

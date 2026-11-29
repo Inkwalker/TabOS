@@ -304,9 +304,9 @@ local function navigate_history()
         local previous_end = view_end
         -- Recompute page boundaries from the latest output after rows arrive.
         local page = view_end and math.max(1, math.floor((#lines - view_end) / output_rows)) or 0
-        if input.keyp("up") then
+        if input.keyp("up", false) then
             page = math.min(page + 1, math.floor((#lines - 1) / output_rows))
-        elseif input.keyp("down") then
+        elseif input.keyp("down", false) then
             page = math.max(0, page - 1)
         else
             return false
@@ -314,7 +314,7 @@ local function navigate_history()
         view_end = page > 0 and (#lines - page * output_rows) or nil
         return previous_end ~= view_end
     end
-    if input.keyp("up") and #history > 0 then
+    if input.keyp("up", false) and #history > 0 then
         if not history_index then
             history_draft = line
             history_index = #history + 1
@@ -325,7 +325,7 @@ local function navigate_history()
         line = history[history_index]
         view_end = nil
         return true
-    elseif input.keyp("down") and history_index then
+    elseif input.keyp("down", false) and history_index then
         history_index = history_index + 1
         if history_index > #history then
             line = history_draft

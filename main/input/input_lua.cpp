@@ -65,6 +65,7 @@ struct KeyboardFrame {
     KeyBits held;
     KeyBits pressed;
     KeyBits released;
+    KeyBits repeated;
 };
 
 KeyboardFrame keyboard_frame;
@@ -102,6 +103,8 @@ void update_keyboard()
                 keyboard_frame.held.set(code, down);
                 keyboard_frame.pressed.set(code, pressed);
                 keyboard_frame.released.set(code, released);
+                keyboard_frame.repeated.set(code, down && !keys::isModifierKey(row, col)
+                    && keyboard->repeatingBits().test(index));
             }
         }
     }
@@ -145,6 +148,10 @@ int update(lua_State*)
             auto config = device->component_config();
             config.stored_size = keyboard_fifo_size;
             device->component_config(config);
+            auto keyboard_config = device->config();
+            keyboard_config.repeat_initial_ms = 400;
+            keyboard_config.repeat_rate_ms = 50;
+            device->config(keyboard_config);
             if (device->begin()) {
                 keyboard = device;
             }
@@ -205,8 +212,7 @@ int touches(lua_State* state)
     return 1;
 }
 
-template <KeyBits KeyboardFrame::*bits>
-int key_state(lua_State* state)
+KeyCode check_keycode(lua_State* state)
 {
     luaL_checktype(state, 1, LUA_TSTRING);
     std::size_t length;
@@ -214,12 +220,34 @@ int key_state(lua_State* state)
     const std::string_view name{value, length};
     for (const auto& key : named_keys) {
         if (name == key.name) {
-            if (keyboard) lua_pushboolean(state, (keyboard_frame.*bits).test(key.code));
-            else lua_pushnil(state);
-            return 1;
+            return key.code;
         }
     }
-    return luaL_argerror(state, 1, "unknown key name");
+    luaL_argerror(state, 1, "unknown key name");
+    return 0;
+}
+
+template <KeyBits KeyboardFrame::*bits>
+int key_state(lua_State* state)
+{
+    const auto code = check_keycode(state);
+    if (keyboard) lua_pushboolean(state, (keyboard_frame.*bits).test(code));
+    else lua_pushnil(state);
+    return 1;
+}
+
+int key_press(lua_State* state)
+{
+    const auto code = check_keycode(state);
+    if (!lua_isnoneornil(state, 2)) luaL_checktype(state, 2, LUA_TBOOLEAN);
+    const bool include_repeat = lua_isnoneornil(state, 2) || lua_toboolean(state, 2);
+    if (keyboard) {
+        lua_pushboolean(state, keyboard_frame.pressed.test(code)
+            || (include_repeat && keyboard_frame.repeated.test(code)));
+    } else {
+        lua_pushnil(state);
+    }
+    return 1;
 }
 
 void push_key_names(lua_State* state, const KeyBits& bits)
@@ -270,7 +298,7 @@ int push_input_table(lua_State* state)
         {"touch", touches},
         {"mouse", mouse},
         {"key", key_state<&KeyboardFrame::held>},
-        {"keyp", key_state<&KeyboardFrame::pressed>},
+        {"keyp", key_press},
         {"keyr", key_state<&KeyboardFrame::released>},
         {"keys", key_names},
         {"txt", read_text},
