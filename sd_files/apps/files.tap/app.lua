@@ -334,19 +334,14 @@ local function advance_operation(answer, remaining)
     end
 end
 
-local keys = {
-    escape = {1, 1}, backspace = {3, 14}, enter = {4, 14},
-    shift = {4, 2}, ctrl = {5, 1}, a = {4, 3},
-    up = {4, 12}, down = {5, 12}, left = {5, 11}, right = {5, 13},
-}
 local repeat_at = {}
 
 local function pressed(name)
-    return input.keyp(table.unpack(keys[name]))
+    return input.keyp(name)
 end
 
 local function held(name)
-    return input.key(table.unpack(keys[name]))
+    return input.key(name)
 end
 
 local function repeat_press(name)

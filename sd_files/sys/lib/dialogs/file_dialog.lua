@@ -60,7 +60,7 @@ end
 function FileDialog:update(dt)
     if not self.picker then return start(self) end
     self.input.refresh()
-    if self.input.keyp(1, 1) then return true end
+    if self.input.keyp("escape") then return true end
     if self.error then return true, nil, self.error end
 
     local ok, done, path, err = pcall(self.picker.update, self.picker, dt)

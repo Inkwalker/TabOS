@@ -300,13 +300,13 @@ end
 local function navigate_history()
     -- Up and Down are in column 12 of rows 4 and 5 on the Tab5 keyboard.
     -- Ctrl is row 5, column 1; reserve Ctrl+arrows for output pages.
-    if input.key(5, 1) then
+    if input.key("ctrl") then
         local previous_end = view_end
         -- Recompute page boundaries from the latest output after rows arrive.
         local page = view_end and math.max(1, math.floor((#lines - view_end) / output_rows)) or 0
-        if input.keyp(4, 12) then
+        if input.keyp("up") then
             page = math.min(page + 1, math.floor((#lines - 1) / output_rows))
-        elseif input.keyp(5, 12) then
+        elseif input.keyp("down") then
             page = math.max(0, page - 1)
         else
             return false
@@ -314,7 +314,7 @@ local function navigate_history()
         view_end = page > 0 and (#lines - page * output_rows) or nil
         return previous_end ~= view_end
     end
-    if input.keyp(4, 12) and #history > 0 then
+    if input.keyp("up") and #history > 0 then
         if not history_index then
             history_draft = line
             history_index = #history + 1
@@ -325,7 +325,7 @@ local function navigate_history()
         line = history[history_index]
         view_end = nil
         return true
-    elseif input.keyp(5, 12) and history_index then
+    elseif input.keyp("down") and history_index then
         history_index = history_index + 1
         if history_index > #history then
             line = history_draft

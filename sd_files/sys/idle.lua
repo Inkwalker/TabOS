@@ -29,12 +29,8 @@ function Idle.new(raw_input, input, config)
 
     local function has_input()
         if #raw_input.touch() > 0 then return true end
-        for row = 1, 5 do
-            for col = 1, 14 do
-                if raw_input.key(row, col) or raw_input.keyp(row, col) then return true end
-            end
-        end
-        return false
+        local held, pressed = raw_input.keys()
+        return #held > 0 or #pressed > 0
     end
 
     -- Called after polling hardware and before dispatching input to the UI.

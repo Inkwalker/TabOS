@@ -1,4 +1,5 @@
 local Gate = {}
+local modifiers = {sym = true, shift = true, ctrl = true, alt = true}
 
 -- Suppress keys held across an ownership change until they have been released.
 function Gate.new(raw)
@@ -8,17 +9,14 @@ function Gate.new(raw)
     function gate.reset()
         blocked = {}
         touch_blocked = true
-        for row = 1, 5 do
-            for col = 1, 14 do
-                if raw.key(row, col) then blocked[row .. ":" .. col] = {row, col} end
-            end
-        end
+        local held = raw.keys()
+        for _, key in ipairs(held) do blocked[key] = true end
         raw.txt()
     end
     function gate.refresh()
         if #raw.touch() == 0 then touch_blocked = false end
-        for id, key in pairs(blocked) do
-            if not raw.key(key[1], key[2]) then blocked[id] = nil end
+        for key in pairs(blocked) do
+            if not raw.key(key) then blocked[key] = nil end
         end
     end
     function gate.touch()
@@ -26,16 +24,26 @@ function Gate.new(raw)
         return raw.touch()
     end
     for _, name in ipairs({"key", "keyp", "keyr"}) do
-        gate[name] = function(row, col)
-            return not blocked[row .. ":" .. col] and raw[name](row, col)
+        gate[name] = function(key)
+            return not blocked[key] and raw[name](key)
         end
+    end
+    local function visible(keys)
+        local result = {}
+        for _, key in ipairs(keys) do
+            if not blocked[key] then result[#result + 1] = key end
+        end
+        return result
+    end
+    function gate.keys()
+        local held, pressed = raw.keys()
+        return visible(held), visible(pressed)
     end
     function gate.txt()
         local text = raw.txt()
         -- Modifiers held at launch should not suppress newly typed characters.
-        for _, key in pairs(blocked) do
-            local modifier = (key[1] == 4 and key[2] <= 2) or (key[1] == 5 and key[2] <= 2)
-            if not modifier then return "" end
+        for key in pairs(blocked) do
+            if not modifiers[key] then return "" end
         end
         return text
     end

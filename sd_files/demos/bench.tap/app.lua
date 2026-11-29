@@ -113,10 +113,10 @@ end
 
 -- dt is elapsed time in seconds.
 function update(dt)
-    if input.keyp(1, 1) then os.exit(); return end
+    if input.keyp("escape") then os.exit(); return end
     update_beeps(dt)
-    if input.keyp(3, 1) then toggle_render_mode() end -- Tab
-    if input.keyp(5, 5) then clip_enabled = not clip_enabled end -- C
+    if input.keyp("tab") then toggle_render_mode() end -- Tab
+    if input.keyp("c") then clip_enabled = not clip_enabled end -- C
     for key in input.txt():gmatch("[+%-]") do
         set_square_count(#rectangles + (key == "+" and 50 or -50))
     end

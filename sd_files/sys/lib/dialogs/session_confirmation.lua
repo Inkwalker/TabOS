@@ -20,7 +20,7 @@ function SessionConfirmation.new(app, colors, operation, parent)
 end
 
 function SessionConfirmation:key_action(input)
-    if input.keyp(1, 1) then return {cancel_menu = true} end
+    if input.keyp("escape") then return {cancel_menu = true} end
 end
 
 function SessionConfirmation:poll(input, dt)

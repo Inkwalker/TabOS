@@ -122,8 +122,8 @@ function init()
 end
 
 function update(dt)
-    if input.keyp(1, 1) then os.exit(); return end
-    if input.keyp(3, 1) then textured = not textured end -- Tab
+    if input.keyp("escape") then os.exit(); return end
+    if input.keyp("tab") then textured = not textured end -- Tab
 
     stats_elapsed = stats_elapsed + dt
     if stats_elapsed >= 0.5 then

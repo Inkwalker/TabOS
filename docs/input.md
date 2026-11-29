@@ -7,14 +7,17 @@ Call `input.update()` before reading input each frame. The shell already polls i
 | `input.update()` | Poll device input, buffer keyboard text, and snapshot mouse input. Returns no values. |
 | `input.touch()` | Return an array of active contacts. Each entry has integer fields `id`, `x`, and `y`. Coordinates use the drawing canvas orientation and scale. |
 | `input.mouse()` | Return the USB-A mouse state from the latest poll. |
-| `input.key(row, col)` | Return whether a key is held. |
-| `input.keyp(row, col)` | Return whether a key was pressed in the latest poll. |
-| `input.keyr(row, col)` | Return whether a key was released in the latest poll. |
+| `input.key(name)` | Return whether a key is held. |
+| `input.keyp(name)` | Return whether a key was pressed in the latest poll. |
+| `input.keyr(name)` | Return whether a key was released in the latest poll. |
+| `input.keys()` | Return two arrays of key names, the keys currently held and the keys pressed in the latest poll. |
 | `input.txt()` | Return and clear buffered keyboard text. Returns `""` when empty. The buffer holds up to 256 bytes and skips Ctrl and Alt combinations. |
 | `input.accel()` | Return accelerometer readings `x, y, z` in g, or `nil` if unavailable. |
 | `input.gyro()` | Return gyroscope readings `x, y, z` in degrees per second, or `nil` if unavailable. |
 
-Keyboard queries take integer matrix rows 1–5 and columns 1–14. They return `nil` when the keyboard is unavailable.
+Key names are case-sensitive. Use lowercase letters `a`–`z`, digits as strings (`"1"`, `"0"`), and names such as `escape`, `tab`, `enter`, `backspace`, `delete`, `space`, `left`, `right`, `up`, `down`, `ctrl`, `alt`, `shift`, and `sym`. The Tab5 keyboard's `Aa` key is `shift`. Punctuation keys use their primary printed symbol, including dedicated keys such as `"!"`, `"@"`, `"_"`, and `"+"`. For example, the dedicated `"!"` key and the `"1"` key have independent state.
+
+A key's name stays the same while modifiers are held. Use `input.txt()` for the characters produced by those combinations. The single-key queries return `nil` when the keyboard is unavailable and raise an argument error for unknown names. `input.keys()` returns two empty arrays when the keyboard is unavailable.
 
 ## USB-A mouse
 

@@ -25,6 +25,30 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 5.5.1
+  espressif/usb_host_hid:
+    component_hash: 74b9c84cd2921a5e987f504c1713ca7819f7e8be80565e5253e9e9c7e07ab881
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    - name: espressif/usb
+      registry_url: https://components.espressif.com
+      require: public
+      rules:
+      - if: idf_version >=6.0
+      - if: target not in ["linux"]
+      version: ^1.0.0
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32p4
+    - esp32h4
+    - esp32s31
+    - linux
+    version: 1.2.1
   idf:
     source:
       type: idf
@@ -116,11 +140,12 @@ dependencies:
 direct_dependencies:
 - espressif/esp_tinyusb
 - espressif/lua
+- espressif/usb_host_hid
 - idf
 - lgfx_ppa
 - m5stack/M5UnitUnified
 - m5stack/m5gfx
 - m5stack/m5unified
-manifest_hash: 18a6b1702d15c823315deca0df7bd6225b08e7bab3a5bfa57ecdfa9e4f3fe693
+manifest_hash: d9d6b09d15277c49f3377b500b4de8b1a691d211d9b017ec4d4c04e70c9a8052
 target: esp32p4
 version: 2.0.0

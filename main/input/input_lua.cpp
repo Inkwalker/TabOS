@@ -9,6 +9,8 @@
 #include "utility/hid_keycode.hpp"
 
 #include <array>
+#include <bitset>
+#include <string_view>
 
 extern "C" {
 #include "lauxlib.h"
@@ -22,15 +24,87 @@ m5::unit::UnitTab5Keyboard* keyboard = nullptr;
 int64_t next_keyboard_attempt = 0;
 constexpr unsigned keyboard_fifo_size = 32;
 constexpr unsigned keyboard_rows = keys::KEY_COUNT / keys::KEY_COL_COUNT;
+
+using KeyCode = uint16_t;
+constexpr KeyCode ctrl_key = 0xE0;
+constexpr KeyCode shift_key = 0xE1;
+constexpr KeyCode alt_key = 0xE2;
+// Dedicated symbol keys share a HID usage with another physical key. Keep
+// them distinct in key state, using their base mapping even when Sym is held.
+constexpr KeyCode dedicated_symbol = 0x100;
+constexpr KeyCode sym_key = 0x200;
+
+struct NamedKey {
+    std::string_view name;
+    KeyCode code;
+};
+
+constexpr NamedKey named_keys[] = {
+    {"a", 0x04}, {"b", 0x05}, {"c", 0x06}, {"d", 0x07}, {"e", 0x08}, {"f", 0x09},
+    {"g", 0x0A}, {"h", 0x0B}, {"i", 0x0C}, {"j", 0x0D}, {"k", 0x0E}, {"l", 0x0F},
+    {"m", 0x10}, {"n", 0x11}, {"o", 0x12}, {"p", 0x13}, {"q", 0x14}, {"r", 0x15},
+    {"s", 0x16}, {"t", 0x17}, {"u", 0x18}, {"v", 0x19}, {"w", 0x1A}, {"x", 0x1B},
+    {"y", 0x1C}, {"z", 0x1D},
+    {"1", 0x1E}, {"2", 0x1F}, {"3", 0x20}, {"4", 0x21}, {"5", 0x22},
+    {"6", 0x23}, {"7", 0x24}, {"8", 0x25}, {"9", 0x26}, {"0", 0x27},
+    {"enter", 0x28}, {"escape", 0x29}, {"backspace", 0x2A}, {"tab", 0x2B}, {"space", 0x2C},
+    {"-", 0x2D}, {"[", 0x2F}, {"]", 0x30}, {"\\", 0x31}, {";", 0x33}, {"'", 0x34},
+    {"`", 0x35}, {".", 0x37}, {"delete", 0x4C},
+    {"right", 0x4F}, {"left", 0x50}, {"down", 0x51}, {"up", 0x52},
+    {"ctrl", ctrl_key}, {"shift", shift_key}, {"alt", alt_key}, {"sym", sym_key},
+    {"!", dedicated_symbol | 0x1E}, {"@", dedicated_symbol | 0x1F},
+    {"#", dedicated_symbol | 0x20}, {"$", dedicated_symbol | 0x21},
+    {"%", dedicated_symbol | 0x22}, {"^", dedicated_symbol | 0x23},
+    {"&", dedicated_symbol | 0x24}, {"*", dedicated_symbol | 0x25},
+    {"(", dedicated_symbol | 0x26}, {")", dedicated_symbol | 0x27},
+    {"_", dedicated_symbol | 0x2D}, {"+", dedicated_symbol | 0x2E},
+};
+
+using KeyBits = std::bitset<sym_key + 1>;
+struct KeyboardFrame {
+    KeyBits held;
+    KeyBits pressed;
+    KeyBits released;
+};
+
+KeyboardFrame keyboard_frame;
 std::array<char, 256> pending_text;
 std::size_t pending_text_size = 0;
 MouseState mouse_frame;
+
+KeyCode tab5_keycode(uint8_t row, uint8_t col)
+{
+    switch (keys::toKeyIndex(row, col)) {
+    case keys::KIDX_SYM: return sym_key;
+    case keys::KIDX_AA: return shift_key;
+    case keys::KIDX_CTRL: return ctrl_key;
+    case keys::KIDX_ALT: return alt_key;
+    }
+
+    const auto mapping = keys::keyMatrixToHidBase(row, col);
+    return mapping.keycode | (mapping.modifier ? dedicated_symbol : 0);
+}
 
 void update_keyboard()
 {
     // Replay events against the pre-update state so modifiers apply in event order.
     auto held = keyboard->nowBits();
     keyboard->update();
+    keyboard_frame = {};
+    for (uint8_t row = 0; row < keyboard_rows; ++row) {
+        for (uint8_t col = 0; col < keys::KEY_COL_COUNT; ++col) {
+            const auto index = keys::toKeyIndex(row, col);
+            const bool down = keyboard->nowBits().test(index);
+            const bool pressed = keyboard->pressedBits().test(index);
+            const bool released = keyboard->releasedBits().test(index);
+            if (down || pressed || released) {
+                const auto code = tab5_keycode(row, col);
+                keyboard_frame.held.set(code, down);
+                keyboard_frame.pressed.set(code, pressed);
+                keyboard_frame.released.set(code, released);
+            }
+        }
+    }
     while (!keyboard->empty()) {
         const auto event = keyboard->oldest();
         keyboard->discard();
@@ -131,21 +205,40 @@ int touches(lua_State* state)
     return 1;
 }
 
-template <bool (m5::unit::UnitTab5Keyboard::*query)(uint8_t) const>
+template <KeyBits KeyboardFrame::*bits>
 int key_state(lua_State* state)
 {
-    const auto row = luaL_checkinteger(state, 1);
-    const auto col = luaL_checkinteger(state, 2);
-    luaL_argcheck(state, row >= 1 && row <= keyboard_rows, 1, "expected row 1..5");
-    luaL_argcheck(state, col >= 1 && col <= keys::KEY_COL_COUNT, 2, "expected column 1..14");
-    if (!keyboard) {
-        lua_pushnil(state);
-        return 1;
+    luaL_checktype(state, 1, LUA_TSTRING);
+    std::size_t length;
+    const auto* value = lua_tolstring(state, 1, &length);
+    const std::string_view name{value, length};
+    for (const auto& key : named_keys) {
+        if (name == key.name) {
+            if (keyboard) lua_pushboolean(state, (keyboard_frame.*bits).test(key.code));
+            else lua_pushnil(state);
+            return 1;
+        }
     }
+    return luaL_argerror(state, 1, "unknown key name");
+}
 
-    const auto index = keys::toKeyIndex(row - 1, col - 1);
-    lua_pushboolean(state, (keyboard->*query)(index));
-    return 1;
+void push_key_names(lua_State* state, const KeyBits& bits)
+{
+    lua_createtable(state, bits.count(), 0);
+    int index = 0;
+    for (const auto& key : named_keys) {
+        if (bits.test(key.code)) {
+            lua_pushlstring(state, key.name.data(), key.name.size());
+            lua_rawseti(state, -2, ++index);
+        }
+    }
+}
+
+int key_names(lua_State* state)
+{
+    push_key_names(state, keyboard_frame.held);
+    push_key_names(state, keyboard_frame.pressed);
+    return 2;
 }
 
 int read_text(lua_State* state)
@@ -176,9 +269,10 @@ int push_input_table(lua_State* state)
         {"update", update},
         {"touch", touches},
         {"mouse", mouse},
-        {"key", key_state<&m5::unit::UnitTab5Keyboard::isPressed>},
-        {"keyp", key_state<&m5::unit::UnitTab5Keyboard::wasPressed>},
-        {"keyr", key_state<&m5::unit::UnitTab5Keyboard::wasReleased>},
+        {"key", key_state<&KeyboardFrame::held>},
+        {"keyp", key_state<&KeyboardFrame::pressed>},
+        {"keyr", key_state<&KeyboardFrame::released>},
+        {"keys", key_names},
         {"txt", read_text},
         {"accel", read_imu<&m5::IMU_Class::getAccel>},
         {"gyro", read_imu<&m5::IMU_Class::getGyro>},

@@ -34,7 +34,7 @@ local function find_input(text, controls)
     local seen = {}
     for char in text:gmatch(".") do
         seen[char] = true
-        if char == "\n" or char == "\r" then find(input.key(4, 2) and -1 or 1)
+        if char == "\n" or char == "\r" then find(input.key("shift") and -1 or 1)
         elseif char == "\b" then state.query = state.query:sub(1, -2); find(1, true)
         elseif (char == "\t" or char:match("[ -~]")) and #state.query < 256 then
             state.query = state.query .. char
@@ -42,23 +42,22 @@ local function find_input(text, controls)
         end
     end
     if not controls then return end
-    if input.keyp(4, 14) and not seen["\n"] and not seen["\r"] then find(input.key(4, 2) and -1 or 1) end
-    if input.keyp(3, 14) and not seen["\b"] then state.query = state.query:sub(1, -2); find(1, true) end
-    if input.keyp(3, 1) and not seen["\t"] and #state.query < 256 then
+    if input.keyp("enter") and not seen["\n"] and not seen["\r"] then find(input.key("shift") and -1 or 1) end
+    if input.keyp("backspace") and not seen["\b"] then state.query = state.query:sub(1, -2); find(1, true) end
+    if input.keyp("tab") and not seen["\t"] and #state.query < 256 then
         state.query = state.query .. "\t"; find(1, true)
     end
 end
 
-local function repeat_key(row, col, dt)
-    local id = row .. ":" .. col
-    if not input.key(row, col) then held_for[id], next_repeat[id] = nil, nil; return false end
-    held_for[id] = (held_for[id] or 0) + dt
-    if input.keyp(row, col) then
-        next_repeat[id] = 0.4
+local function repeat_key(key, dt)
+    if not input.key(key) then held_for[key], next_repeat[key] = nil, nil; return false end
+    held_for[key] = (held_for[key] or 0) + dt
+    if input.keyp(key) then
+        next_repeat[key] = 0.4
         return true
     end
-    if next_repeat[id] and held_for[id] >= next_repeat[id] then
-        next_repeat[id] = held_for[id] + 0.05
+    if next_repeat[key] and held_for[key] >= next_repeat[key] then
+        next_repeat[key] = held_for[key] + 0.05
         return true
     end
     return false
@@ -66,21 +65,20 @@ end
 
 local function shortcut()
     doc:end_group()
-    if input.keyp(4, 4) then -- S
+    if input.keyp("s") then -- S
         local ok, result = session:save()
         message(result or (ok and "Saved" or "Save failed"))
-    elseif input.keyp(5, 3) then doc:undo(); state.match = nil -- Z
-    elseif input.keyp(3, 7) then doc:redo(); state.match = nil -- Y
-    elseif input.keyp(4, 6) then -- F
+    elseif input.keyp("z") then doc:undo(); state.match = nil -- Z
+    elseif input.keyp("y") then doc:redo(); state.match = nil -- Y
+    elseif input.keyp("f") then -- F
         if state.mode ~= "find" then change_mode("find") end
         find(1, true)
     end
 end
 
 local function navigate(dt, control)
-    for _, key in ipairs({{5, 11, "left"}, {5, 13, "right"}, {4, 12, "up"}, {5, 12, "down"}}) do
-        if repeat_key(key[1], key[2], dt) then
-            local direction = key[3]
+    for _, direction in ipairs({"left", "right", "up", "down"}) do
+        if repeat_key(direction, dt) then
             if control and (direction == "left" or direction == "right") then
                 doc:move(direction == "left" and "line_start" or "line_end")
             else
@@ -94,7 +92,7 @@ end
 local function edit(text, dt)
     state.match = nil
     -- The FIFO can contain typing and several control characters in one poll.
-    -- Preserve their order, using matrix state only for controls absent from text.
+    -- Preserve their order, using key state only for controls absent from text.
     local seen = {}
     local function apply(ok, err)
         if not ok then message(err) end
@@ -117,17 +115,17 @@ local function edit(text, dt)
     end
     -- Text excludes Ctrl/Alt combinations at the native event boundary. Any
     -- buffered bytes still belong to the document even if a modifier is now held.
-    if input.keyp(1, 1) then
+    if input.keyp("escape") then
         if doc:dirty() then change_mode("discard") else os.exit() end
         return
     end
-    if input.key(5, 1) then navigate(dt, true); shortcut(); return end
-    if input.key(5, 2) then doc:end_group(); return end -- Alt
+    if input.key("ctrl") then navigate(dt, true); shortcut(); return end
+    if input.key("alt") then doc:end_group(); return end -- Alt
     navigate(dt, false)
-    if repeat_key(3, 14, dt) and not seen["\b"] then apply(doc:erase(true)) end
-    if repeat_key(1, 14, dt) then apply(doc:erase(false)) end
-    if input.keyp(4, 14) and not seen["\n"] and not seen["\r"] then apply(doc:insert("\n")) end
-    if input.keyp(3, 1) and not seen["\t"] then apply(doc:tab()) end
+    if repeat_key("backspace", dt) and not seen["\b"] then apply(doc:erase(true)) end
+    if repeat_key("delete", dt) then apply(doc:erase(false)) end
+    if input.keyp("enter") and not seen["\n"] and not seen["\r"] then apply(doc:insert("\n")) end
+    if input.keyp("tab") and not seen["\t"] then apply(doc:tab()) end
 end
 
 function update(dt)
@@ -140,13 +138,13 @@ function update(dt)
     local text = input.txt() -- Read once; every modal transition consumes the whole frame.
     if text ~= "" then state.blink = 0 end
     if state.mode == "discard" then
-        if input.keyp(1, 1) or input.keyp(4, 14) then change_mode("edit")
+        if input.keyp("escape") or input.keyp("enter") then change_mode("edit")
         elseif text:sub(1, 1):lower() == "y" then os.exit()
         elseif text:sub(1, 1):lower() == "n" then change_mode("edit") end
     elseif state.mode == "find" then
-        local control = input.key(5, 1)
-        find_input(text, not control and not input.key(5, 2) and not input.keyp(1, 1))
-        if input.keyp(1, 1) then change_mode("edit"); state.match = nil
+        local control = input.key("ctrl")
+        find_input(text, not control and not input.key("alt") and not input.keyp("escape"))
+        if input.keyp("escape") then change_mode("edit"); state.match = nil
         elseif control then shortcut() end
     else
         edit(text, dt)

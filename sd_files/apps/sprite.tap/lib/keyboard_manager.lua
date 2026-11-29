@@ -1,7 +1,7 @@
 local KeyboardManager = {}
 KeyboardManager.__index = KeyboardManager
 
-local arrows = {{"left", 5, 11}, {"right", 5, 13}, {"up", 4, 12}, {"down", 5, 12}}
+local arrows = {"left", "right", "up", "down"}
 local repeat_delay, repeat_interval = 0.4, 0.05
 
 function KeyboardManager.new(actions)
@@ -12,9 +12,9 @@ function KeyboardManager:reset_repeat()
     for name in pairs(self.repeat_at) do self.repeat_at[name] = nil end
 end
 
-local function arrow_pressed(keyboard, name, row, col)
-    local held = input.key(row, col)
-    if input.keyp(row, col) then
+local function arrow_pressed(keyboard, name)
+    local held = input.key(name)
+    if input.keyp(name) then
         keyboard.repeat_at[name] = held and keyboard.time + repeat_delay or nil
         return true
     end
@@ -31,25 +31,25 @@ end
 function KeyboardManager:update(dt)
     self.time = self.time + dt
     local text = input.txt()
-    if input.keyp(1, 1) then
+    if input.keyp("escape") then
         self.actions.suspend()
         return true
     end
-    local control = input.key(5, 1)
+    local control = input.key("ctrl")
     if control then
-        if input.keyp(3, 10) then
+        if input.keyp("o") then
             self.actions.open()
             return true
         end
-        if input.keyp(4, 4) then
+        if input.keyp("s") then
             self.actions.save()
             return true
         end
-        if input.keyp(5, 3) then
+        if input.keyp("z") then
             self.actions.undo()
             return true
         end
-        if input.keyp(3, 7) then
+        if input.keyp("y") then
             self.actions.redo()
             return true
         end
@@ -57,11 +57,10 @@ function KeyboardManager:update(dt)
 
     local handled = false
     -- The backtick key is also tilde with Sym or Aa held.
-    local draw_held = input.key(2, 1)
-        and not (control or input.key(5, 2) or input.key(4, 1) or input.key(4, 2))
-    for _, arrow in ipairs(arrows) do
-        local name, row, col = table.unpack(arrow)
-        if arrow_pressed(self, name, row, col) then
+    local draw_held = input.key("`")
+        and not (control or input.key("alt") or input.key("sym") or input.key("shift"))
+    for _, name in ipairs(arrows) do
+        if arrow_pressed(self, name) then
             self.actions.tool_key(name, draw_held)
             handled = true
         end

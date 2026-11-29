@@ -174,8 +174,8 @@ function rules.update(game, dt)
         return
     end
 
-    local key_right = input.key(5, 13) or input.key(1, 13)
-    local key_left = input.key(5, 11) or input.key(1, 2)
+    local key_right = input.key("right") or input.key("+")
+    local key_left = input.key("left") or input.key("1")
     local direction = (key_right and 1 or 0) - (key_left and 1 or 0)
     if game.state == "ready" then
         if space then

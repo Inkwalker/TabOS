@@ -199,7 +199,7 @@ function Runner:update(dt)
     local app = self.app
     if not app then return end
     -- Reserved system chord uses raw input, even when app input is gated.
-    if self.input.key(5, 1) and self.input.keyp(1, 1) then
+    if self.input.key("ctrl") and self.input.keyp("escape") then
         self:finish("forced")
         return
     end

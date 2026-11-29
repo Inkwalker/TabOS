@@ -43,8 +43,7 @@ end
 local function play_keys()
     local touches = input.touch()
     for i, note in ipairs(notes) do
-        -- The twelve piano keys follow Esc on the Tab5 keyboard's top row.
-        note.down = input.key(1, i + 1)
+        note.down = input.key(note.key)
         local x = piano_x + (i - 1) * key_width
         for _, touch in ipairs(touches) do
             if touch.x >= x and touch.x < x + key_width - 2
@@ -87,8 +86,8 @@ function init()
 end
 
 function update(dt)
-    if input.keyp(1, 1) then os.exit(); return end
-    local waveform_changed = input.keyp(3, 1) -- Tab on the Tab5 keyboard.
+    if input.keyp("escape") then os.exit(); return end
+    local waveform_changed = input.keyp("tab") -- Tab on the Tab5 keyboard.
     if waveform_changed then
         waveform_index = waveform_index % #waveforms + 1
         for voice, note in ipairs(voices) do

@@ -1,25 +1,16 @@
 local Keyboard = {}
 Keyboard.__index = Keyboard
 
-local keys = {
-    escape = {1, 1}, delete = {1, 14}, tab = {3, 1}, w = {3, 3}, o = {3, 10}, backspace = {3, 14},
-    shift = {4, 2}, a = {4, 3}, s = {4, 4}, f = {4, 6}, up = {4, 12}, enter = {4, 14}, ctrl = {5, 1}, alt = {5, 2},
-    z = {5, 3}, x = {5, 4}, c = {5, 5}, v = {5, 6}, n = {5, 8}, y = {3, 7},
-    left = {5, 11}, down = {5, 12}, right = {5, 13},
-}
-
 function Keyboard.new()
     return setmetatable({repeat_at = {}, time = 0}, Keyboard)
 end
 
 function Keyboard.down(name)
-    local key = keys[name]
-    return input.key(key[1], key[2])
+    return input.key(name)
 end
 
 function Keyboard.pressed(name)
-    local key = keys[name]
-    return input.keyp(key[1], key[2])
+    return input.keyp(name)
 end
 
 function Keyboard:advance(dt)

@@ -30,22 +30,24 @@ function input.touch() end
 function input.mouse() end
 
 ---Return whether a key is held, or nil if the keyboard is unavailable.
----@param row integer Matrix row (1–5).
----@param col integer Matrix column (1–14).
+---@param name string Key name such as "a", "1", "enter", or "ctrl".
 ---@return boolean? held
-function input.key(row, col) end
+function input.key(name) end
 
 ---Return whether a key was pressed in the latest poll, or nil if unavailable.
----@param row integer Matrix row (1–5).
----@param col integer Matrix column (1–14).
+---@param name string Key name.
 ---@return boolean? pressed
-function input.keyp(row, col) end
+function input.keyp(name) end
 
 ---Return whether a key was released in the latest poll, or nil if unavailable.
----@param row integer Matrix row (1–5).
----@param col integer Matrix column (1–14).
+---@param name string Key name.
 ---@return boolean? released
-function input.keyr(row, col) end
+function input.keyr(name) end
+
+---Return the held keys and the keys pressed in the latest poll.
+---@return string[] held
+---@return string[] pressed
+function input.keys() end
 
 ---Return and clear buffered keyboard text; returns "" when empty.
 ---The buffer holds up to 256 bytes and skips Ctrl and Alt combinations.

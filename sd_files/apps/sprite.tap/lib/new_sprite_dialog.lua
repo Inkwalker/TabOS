@@ -97,12 +97,12 @@ end
 
 function NewSpriteDialog:update(touch)
     if not self.visible then return false end
-    if input.keyp(1, 1) then
+    if input.keyp("escape") then
         self:dismiss()
     elseif touch then
         self:press(touch)
     else
-        local tab = input.keyp(3, 1)
+        local tab = input.keyp("tab")
         if tab then
             self.focus = 3 - self.focus
             self.fields[self.focus]:select()
@@ -112,7 +112,7 @@ function NewSpriteDialog:update(touch)
             self.message.color = self.colors.muted
             self.message:set_text(limit_message)
         end
-        if input.keyp(4, 14) then
+        if input.keyp("enter") then
             self:submit()
         elseif changed or tab then
             self.redraw()

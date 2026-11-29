@@ -137,23 +137,23 @@ end
 
 function Picker:keys(text)
     local key = self.input.keyp
-    if key(4, 12) then self:select(self.row - 1); return end
-    if key(5, 12) then self:select(self.row + 1); return end
-    if self.saving and key(3, 1) then
+    if key("up") then self:select(self.row - 1); return end
+    if key("down") then self:select(self.row + 1); return end
+    if self.saving and key("tab") then
         self.focus_name = not self.focus_name
         return
     end
     if self.saving and (self.focus_name or text:find("[ -~]")) then
         self.focus_name = true
-        if key(5, 11) then self.caret = previous(self.name, self.caret) end
-        if key(5, 13) then self.caret = following(self.name, self.caret) end
-        if key(1, 14) then text = text .. "\127" end
-        if key(3, 14) and not text:find("\b", 1, true) then text = text .. "\b" end
+        if key("left") then self.caret = previous(self.name, self.caret) end
+        if key("right") then self.caret = following(self.name, self.caret) end
+        if key("delete") then text = text .. "\127" end
+        if key("backspace") and not text:find("\b", 1, true) then text = text .. "\b" end
         if text:find("[ -~\b\127]") then self:edit_name(text) end
-        if key(4, 14) then return self:save_path() end
-    elseif key(3, 14) or key(5, 11) then
+        if key("enter") then return self:save_path() end
+    elseif key("backspace") or key("left") then
         self:parent()
-    elseif key(4, 14) then
+    elseif key("enter") then
         return self:activate(self.row, true)
     end
 end

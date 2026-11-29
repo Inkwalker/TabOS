@@ -286,8 +286,8 @@ function init()
 end
 
 function update(dt)
-    if keyp(1, 1) then os.exit(); return end
-    if keyp(3, 5) then -- R
+    if keyp("escape") then os.exit(); return end
+    if keyp("r") then -- R
         px, py, angle = 3.5, 3.5, 0
         vx, vy = 0, 0
     elseif read_mouse then
@@ -309,13 +309,12 @@ function update(dt)
     end
 
     local forward, strafe, turn = 0, 0, 0
-    -- Matrix coordinates are (row, column), matching input.key.
-    if key(2, 3) or key(4, 12) then forward = forward + 1 end -- @ / up
-    if key(3, 3) or key(5, 12) then forward = forward - 1 end -- W / down
-    if key(3, 2) or key(5, 11) then turn = turn - 1 end -- Q / left
-    if key(3, 4) or key(5, 13) then turn = turn + 1 end -- E / right
-    if key(2, 2) then strafe = strafe - 1 end -- !
-    if key(2, 4) then strafe = strafe + 1 end -- #
+    if key("@") or key("up") then forward = forward + 1 end -- @ / up
+    if key("w") or key("down") then forward = forward - 1 end -- W / down
+    if key("q") or key("left") then turn = turn - 1 end -- Q / left
+    if key("e") or key("right") then turn = turn + 1 end -- E / right
+    if key("!") then strafe = strafe - 1 end -- !
+    if key("#") then strafe = strafe + 1 end -- #
     -- Cap pauses and subdivide movement so a slow frame cannot cross a wall.
     dt = min(dt, 0.1)
     local steps = max(1, ceil(dt / 0.02))

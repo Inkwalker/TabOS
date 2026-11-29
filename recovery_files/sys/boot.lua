@@ -25,7 +25,7 @@ for elapsed = 0, 2975, 25 do
         if audio.stop(1) then beep_until = nil end
     end
     -- Del is row 1, column 14. Latch the first detected press for this boot.
-    if not safe_boot and (input.keyp(1, 14) or input.key(1, 14)) then
+    if not safe_boot and (input.keyp("delete") or input.key("delete")) then
         safe_boot = true
         if audio.set_volume(1, 0.2) and audio.start(1, 880, "sine") then
             beep_until = elapsed + 100

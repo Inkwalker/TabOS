@@ -74,7 +74,7 @@ end
 function FileMenu:update_popup(touch)
     local popup = self.popup
     if not popup then return false end
-    if input.keyp(1, 1) then
+    if input.keyp("escape") then
         self:dismiss()
     elseif touch then
         for _, button in ipairs(popup.buttons) do
