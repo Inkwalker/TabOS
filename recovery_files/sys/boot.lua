@@ -17,24 +17,17 @@ sys.set_led(2, 0, 0, 0)
 local sd_path = "/sd/sys/system.lua"
 local base_package_path = package.path
 local sd_started, sd_error = false, nil
-local safe_boot, beep_until = false, nil
+local safe_boot = false
 -- Poll throughout the window, including after the input module's 1s retry.
 for elapsed = 0, 2975, 25 do
     input.update()
-    if beep_until and elapsed >= beep_until then
-        if audio.stop(1) then beep_until = nil end
-    end
     -- Latch the first Delete press from either keyboard.
     if not safe_boot and (input.keyp("delete", false) or input.key("delete")) then
         safe_boot = true
-        if audio.set_volume(1, 0.2) and audio.start(1, 880, "sine") then
-            beep_until = elapsed + 100
-        end
+        audio.play_tone(1, 880, "sine", 0.2, math.min(100, 3000 - elapsed) / 1000)
     end
     sys.wait(25)
 end
--- A press near the end of the window gets a shorter beep before handoff.
-if beep_until then audio.stop(1) end
 if safe_boot then
     sd_error = "Safe boot requested"
 elseif not fs.stat("/sd") then

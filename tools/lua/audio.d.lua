@@ -14,14 +14,16 @@
 ---Playback and setter calls return whether the command was queued.
 audio = {}
 
----Start a wavetable voice. The waveform defaults to "sine".
+---Queue a wavetable tone for a fixed duration. A silent voice fades in within that duration.
 ---@param voice integer Voice number (1–6).
----@param frequency number Frequency in Hz, strictly above 0 and below 11025.
----@param waveform? audio.Waveform
+---@param hz number Frequency in Hz, strictly above 0 and below 11025.
+---@param waveform audio.Waveform
+---@param volume number Linear voice gain (0–1).
+---@param duration number Positive duration in seconds.
 ---@return boolean queued
-function audio.start(voice, frequency, waveform) end
+function audio.play_tone(voice, hz, waveform, volume, duration) end
 
----Stop a voice, or all voices when omitted or nil.
+---Cancel current and queued playback for a voice, or all voices when omitted or nil.
 ---@param voice? integer Voice number (1–6); nil stops all voices.
 ---@return boolean queued
 function audio.stop(voice) end
@@ -56,9 +58,9 @@ function audio.set_master_volume(volume) end
 ---@return string? error Error message on failure.
 function audio.load(path) end
 
----Play a loaded sound once. A nil voice selects the first idle voice when processed.
+---Queue a loaded sound for the duration of the WAV. A nil voice selects the first idle voice when processed.
 ---If all voices are busy, automatic selection drops the sound even if it was queued.
 ---@param voice integer|nil Voice number (1–6), or nil for automatic selection.
 ---@param sound audio.Sound
 ---@return boolean queued
-function audio.play(voice, sound) end
+function audio.play_wav(voice, sound) end

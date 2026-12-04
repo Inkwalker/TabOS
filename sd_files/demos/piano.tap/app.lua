@@ -6,6 +6,7 @@ local notes = {}
 local voices = {false, false, false, false, false}
 local waveforms = {"triangle", "square", "sawtooth", "noise", "sine"}
 local waveform_index = 1
+local note_duration = 0.1
 
 for i, name in ipairs(note_names) do
     notes[i] = {
@@ -40,7 +41,11 @@ local function draw()
 
 end
 
-local function play_keys()
+local function play_note(voice, note)
+    return audio.play_tone(voice, note.frequency, waveforms[waveform_index], 1, note_duration)
+end
+
+local function play_keys(dt)
     local touches = input.touch()
     for i, note in ipairs(notes) do
         note.down = input.key(note.key)
@@ -56,10 +61,18 @@ local function play_keys()
 
     local changed = false
     for voice, note in ipairs(voices) do
-        if note and not note.down and audio.stop(voice) then
-            note.voice = nil
-            voices[voice] = false
-            changed = true
+        if note then
+            if note.down then
+                note.refresh_in = note.refresh_in - dt
+                if note.refresh_in <= 0 and play_note(voice, note) then
+                    -- Queue ahead of the boundary, then keep pace with playback.
+                    note.refresh_in = math.max(note_duration / 2, note.refresh_in + note_duration)
+                end
+            elseif audio.stop(voice) then
+                note.voice = nil
+                voices[voice] = false
+                changed = true
+            end
         end
     end
 
@@ -67,9 +80,10 @@ local function play_keys()
         if note.down and not note.voice then
             for voice, playing in ipairs(voices) do
                 if not playing then
-                    if audio.start(voice, note.frequency, waveforms[waveform_index]) then
+                    if play_note(voice, note) then
                         voices[voice] = note
                         note.voice = voice
+                        note.refresh_in = note_duration / 2
                         changed = true
                     end
                     break
@@ -96,7 +110,7 @@ function update(dt)
             end
         end
     end
-    local redraw = play_keys() or waveform_changed
+    local redraw = play_keys(dt) or waveform_changed
     cpu_elapsed = cpu_elapsed + dt
     if cpu_elapsed >= 0.5 then
         cpu_elapsed = 0

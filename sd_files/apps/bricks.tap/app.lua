@@ -17,7 +17,6 @@ end
 
 function update(dt)
     if input.keyp("escape", false) then os.exit(); return end
-    sfx.update(dt)
     rules.update(game, dt)
     background_time = background_time + dt
     frame_time = frame_time + dt

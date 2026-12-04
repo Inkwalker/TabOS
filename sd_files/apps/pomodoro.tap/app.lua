@@ -36,7 +36,7 @@ local function advance(finished)
     end
     if finished then
         notice = modes[previous] .. " complete"
-        if chime and config[chime_keys[previous]] then audio.play(nil, chime) end
+        if chime and config[chime_keys[previous]] then audio.play_wav(nil, chime) end
     end
 end
 

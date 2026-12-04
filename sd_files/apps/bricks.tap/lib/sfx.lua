@@ -4,30 +4,14 @@ local tones = {
     paddle = {voice = 2, frequency = 440, duration = 0.065, volume = 0.28},
     brick = {voice = 3, frequency = 660, duration = 0.055, volume = 0.24},
 }
-local remaining = {}
-
 function sfx.play(kind)
     local tone = assert(tones[kind], "unknown collision sound")
-    if audio.set_volume(tone.voice, tone.volume)
-        and audio.start(tone.voice, tone.frequency, "triangle") then
-        remaining[tone.voice] = tone.duration
-    end
-end
-
-function sfx.update(dt)
-    for voice, duration in pairs(remaining) do
-        duration = duration - dt
-        remaining[voice] = duration
-        -- Retry next frame if the audio command queue is full.
-        if duration <= 0 and audio.stop(voice) then
-            remaining[voice] = nil
-        end
-    end
+    audio.play_tone(tone.voice, tone.frequency, "triangle", tone.volume, tone.duration)
 end
 
 function sfx.stop()
-    for voice in pairs(remaining) do
-        if audio.stop(voice) then remaining[voice] = nil end
+    for _, tone in pairs(tones) do
+        audio.stop(tone.voice)
     end
 end
 

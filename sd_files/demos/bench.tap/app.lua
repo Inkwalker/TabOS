@@ -10,6 +10,7 @@ local glyph_width = 6 -- Default gfx.print font at size 1.
 local count_y = gfx.height - 9
 local attraction_radius = 80
 local attraction_strength = 2
+local beep_duration = 0.045
 local beep_remaining = {}
 local knight_sprite
 local sprite_transparent = gfx.rgb(255, 0, 255)
@@ -23,9 +24,8 @@ local clip_x, clip_y = (gfx.width - clip_size) // 2, (gfx.height - clip_size) //
 local function beep()
     for voice = 1, 6 do
         if not beep_remaining[voice] then
-            if audio.set_volume(voice, 0.22)
-                and audio.start(voice, 330, "triangle") then
-                beep_remaining[voice] = 0.045
+            if audio.play_tone(voice, 330, "triangle", 0.22, beep_duration) then
+                beep_remaining[voice] = beep_duration
             end
             return
         end
@@ -35,11 +35,7 @@ end
 local function update_beeps(dt)
     for voice, remaining in pairs(beep_remaining) do
         remaining = remaining - dt
-        beep_remaining[voice] = remaining
-        -- Retry next frame if the audio command queue is full.
-        if remaining <= 0 and audio.stop(voice) then
-            beep_remaining[voice] = nil
-        end
+        beep_remaining[voice] = remaining > 0 and remaining or nil
     end
 end
 

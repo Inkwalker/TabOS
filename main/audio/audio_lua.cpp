@@ -51,12 +51,12 @@ int load_sound(lua_State* state)
     return 1;
 }
 
-int play_sound(lua_State* state)
+int play_wav(lua_State* state)
 {
     const auto voice = lua_isnil(state, 1) ? all_voices : check_voice(state);
     auto** sound = static_cast<Sound**>(luaL_checkudata(state, 2, sound_type));
     luaL_argcheck(state, *sound != nullptr, 2, "invalid sound");
-    lua_pushboolean(state, play(voice, **sound));
+    lua_pushboolean(state, play_wav(voice, **sound));
     return 1;
 }
 
@@ -65,6 +65,34 @@ double check_volume(lua_State* state, int argument)
     const auto volume = luaL_checknumber(state, argument);
     luaL_argcheck(state, volume >= 0 && volume <= 1, argument, "expected volume from 0 to 1");
     return volume;
+}
+
+double check_frequency(lua_State* state, int argument)
+{
+    const auto hz = luaL_checknumber(state, argument);
+    constexpr int frequency_limit = sample_rate / 2;
+    luaL_argcheck(state, hz > 0 && hz < frequency_limit, argument,
+                  lua_pushfstring(state, "expected frequency above 0 and below %d Hz", frequency_limit));
+    return hz;
+}
+
+Waveform check_waveform(lua_State* state, int argument)
+{
+    const char* const options[] = {"sine", "square", "sawtooth", "triangle", "noise", nullptr};
+    return static_cast<Waveform>(luaL_checkoption(state, argument, nullptr, options));
+}
+
+int play_tone(lua_State* state)
+{
+    const auto voice = check_voice(state);
+    const auto hz = check_frequency(state, 2);
+    const auto waveform = check_waveform(state, 3);
+    const auto volume = check_volume(state, 4);
+    const auto duration = luaL_checknumber(state, 5);
+    luaL_argcheck(state, duration > 0 && duration <= max_tone_duration, 5,
+                  "expected a positive duration in seconds within the supported range");
+    lua_pushboolean(state, play_tone(voice, hz, waveform, volume, duration));
+    return 1;
 }
 
 template <Action action>
@@ -78,19 +106,13 @@ int command(lua_State* state)
     double value = 0;
     if constexpr (action == Action::SetVolume) {
         value = check_volume(state, 2);
-    } else if constexpr (action == Action::Start || action == Action::SetFrequency) {
-        value = luaL_checknumber(state, 2);
-        constexpr int frequency_limit = sample_rate / 2;
-        luaL_argcheck(state, value > 0 && value < frequency_limit, 2,
-                      lua_pushfstring(state, "expected frequency above 0 and below %d Hz", frequency_limit));
+    } else if constexpr (action == Action::SetFrequency) {
+        value = check_frequency(state, 2);
     }
 
     auto waveform = Waveform::Sine;
-    if constexpr (action == Action::Start || action == Action::SetWaveform) {
-        const char* const options[] = {"sine", "square", "sawtooth", "triangle", "noise", nullptr};
-        constexpr int argument = action == Action::Start ? 3 : 2;
-        const char* default_waveform = action == Action::Start ? "sine" : nullptr;
-        waveform = static_cast<Waveform>(luaL_checkoption(state, argument, default_waveform, options));
+    if constexpr (action == Action::SetWaveform) {
+        waveform = check_waveform(state, 2);
     }
 
     lua_pushboolean(state, post(action, voice, value, waveform));
@@ -115,8 +137,8 @@ int push_audio_table(lua_State* state)
 
     const luaL_Reg functions[] = {
         {"load", load_sound},
-        {"play", play_sound},
-        {"start", command<Action::Start>},
+        {"play_wav", play_wav},
+        {"play_tone", play_tone},
         {"stop", command<Action::Stop>},
         {"set_frequency", command<Action::SetFrequency>},
         {"set_waveform", command<Action::SetWaveform>},
