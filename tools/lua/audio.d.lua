@@ -10,13 +10,14 @@
 ---An opaque loaded WAV sound. Memory is released by garbage collection.
 ---@class audio.Sound
 
----TabOS audio: six voices (1–6), each playing a wavetable oscillator or WAV sound.
+---TabOS audio: six voices (1–6), each playing an oscillator or WAV sound.
 ---Playback and setter calls return whether the command was queued.
 audio = {}
 
----Queue a wavetable tone for a fixed duration. A silent voice fades in within that duration.
+---Queue an oscillator tone for a fixed duration. Noise generates a fresh pseudorandom sample on each frame.
+---A silent voice fades in within the duration.
 ---@param voice integer Voice number (1–6).
----@param hz number Frequency in Hz, strictly above 0 and below 11025.
+---@param hz number Frequency in Hz, strictly above 0 and below 11025. Noise has no audible pitch.
 ---@param waveform audio.Waveform
 ---@param volume number Linear voice gain (0–1).
 ---@param duration number Positive duration in seconds.
@@ -28,13 +29,13 @@ function audio.play_tone(voice, hz, waveform, volume, duration) end
 ---@return boolean queued
 function audio.stop(voice) end
 
----Change an active wavetable voice's frequency. Stopped voices and WAV playback are unaffected.
+---Change an active oscillator's frequency. Noise uses this setting when switched to a pitched waveform.
 ---@param voice integer Voice number (1–6).
 ---@param frequency number Frequency in Hz, strictly above 0 and below 11025.
 ---@return boolean queued
 function audio.set_frequency(voice, frequency) end
 
----Change an active wavetable voice's waveform, preserving frequency, volume, and envelope.
+---Change an active oscillator's waveform, preserving frequency, volume, and envelope.
 ---Stopped voices and WAV playback are unaffected.
 ---@param voice integer Voice number (1–6).
 ---@param waveform audio.Waveform

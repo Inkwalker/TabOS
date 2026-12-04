@@ -49,7 +49,7 @@ struct Command {
 };
 
 using Wavetable = std::array<int8_t, table_size>;
-using Wavetables = std::array<Wavetable, static_cast<std::size_t>(Waveform::Count)>;
+using Wavetables = std::array<Wavetable, static_cast<std::size_t>(Waveform::Noise)>;
 
 constexpr uint32_t matching_phase(const Wavetable& table, int amplitude)
 {
@@ -79,6 +79,11 @@ bool is_voice_playback(const Command& command)
 std::array<std::atomic<unsigned>, voice_count> pending_playback{};
 
 struct Voice {
+    void seed_noise(uint32_t seed)
+    {
+        noise_state = seed == 0 ? 1 : seed;
+    }
+
     bool idle() const
     {
         return remaining == 0 && queued_count == 0 && envelope == 0;
@@ -120,7 +125,9 @@ struct Voice {
         case Action::SetWaveform:
             if (remaining != 0 && !sound && waveform != command.waveform) {
                 waveform = command.waveform;
-                phase = matching_phase(tables[static_cast<std::size_t>(waveform)], last_source);
+                if (waveform != Waveform::Noise) {
+                    phase = matching_phase(tables[static_cast<std::size_t>(waveform)], last_source);
+                }
             }
             break;
         case Action::SetVolume:
@@ -165,6 +172,7 @@ private:
     std::size_t sound_position = 0;
     uint32_t phase = 0;
     uint32_t phase_step = 0;
+    uint32_t noise_state = 1;
     int last_source = 0;
     int envelope = 0;
     int volume = gain_max;
@@ -209,9 +217,16 @@ private:
 
     int oscillator_sample(const Wavetables& tables)
     {
-        const int source = tables[static_cast<std::size_t>(waveform)][phase >> phase_fraction_bits];
+        const auto index = phase >> phase_fraction_bits;
         phase += phase_step;
-        return source;
+        if (waveform == Waveform::Noise) {
+            // xorshift32 keeps the per-sample work in the mixer to integer operations.
+            noise_state ^= noise_state << 13;
+            noise_state ^= noise_state >> 17;
+            noise_state ^= noise_state << 5;
+            return static_cast<int>(noise_state % (2 * voice_peak + 1)) - voice_peak;
+        }
+        return tables[static_cast<std::size_t>(waveform)][index];
     }
 
     int8_t output() const
@@ -343,13 +358,12 @@ void task(void* context)
     M5.Speaker.setVolume(255);
 
     static Wavetables tables;
-    auto& [sine, square, sawtooth, triangle, noise] = tables;
+    auto& [sine, square, sawtooth, triangle] = tables;
     for (int i = 0; i < table_size; ++i) {
         sine[i] = std::lround(voice_peak * std::sin(2 * std::numbers::pi * i / table_size));
         square[i] = i < table_size / 2 ? voice_peak : -voice_peak;
         sawtooth[i] = std::lround(voice_peak * (2.0 * i / (table_size - 1) - 1));
         triangle[i] = std::lround(voice_peak * (1 - 4 * std::abs(1.0 * i / table_size - 0.5)));
-        noise[i] = static_cast<int>(esp_random() % (2 * voice_peak + 1)) - voice_peak;
     }
 
     const bool started = M5.Speaker.begin();
@@ -360,6 +374,9 @@ void task(void* context)
     xTaskNotify(static_cast<TaskHandle_t>(context), started, eSetValueWithOverwrite);
     if (started) {
         static std::array<Voice, voice_count> voices;
+        for (auto& voice : voices) {
+            voice.seed_noise(esp_random());
+        }
         int master_volume = gain_max;
         // The speaker can hold two blocks at once. Render into a third block so
         // the next playRaw call can wait for a slot without overwriting PCM.
