@@ -358,12 +358,17 @@ void task(void* context)
     M5.Speaker.setVolume(255);
 
     static Wavetables tables;
-    auto& [sine, square, sawtooth, triangle] = tables;
+    auto& [sine, square, sawtooth, triangle, organ] = tables;
     for (int i = 0; i < table_size; ++i) {
         sine[i] = std::lround(voice_peak * std::sin(2 * std::numbers::pi * i / table_size));
         square[i] = i < table_size / 2 ? voice_peak : -voice_peak;
         sawtooth[i] = std::lround(voice_peak * (2.0 * i / (table_size - 1) - 1));
         triangle[i] = std::lround(voice_peak * (1 - 4 * std::abs(1.0 * i / table_size - 0.5)));
+        // Two triangular lobes sharing a trough, with the second two-thirds as tall.
+        const double lobe = 1 - std::abs(4.0 * (i % (table_size / 2)) / table_size - 1);
+        const double rise = i < table_size / 2 ? 2.0 : 4.0 / 3;
+        const double centered = rise * lobe - 5.0 / 6;
+        organ[i] = std::lround(voice_peak * centered / (7.0 / 6));
     }
 
     const bool started = M5.Speaker.begin();

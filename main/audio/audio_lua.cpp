@@ -78,7 +78,7 @@ double check_frequency(lua_State* state, int argument)
 
 Waveform check_waveform(lua_State* state, int argument)
 {
-    const char* const options[] = {"sine", "square", "sawtooth", "triangle", "noise", nullptr};
+    const char* const options[] = {"sine", "square", "sawtooth", "triangle", "organ", "noise", nullptr};
     return static_cast<Waveform>(luaL_checkoption(state, argument, nullptr, options));
 }
 

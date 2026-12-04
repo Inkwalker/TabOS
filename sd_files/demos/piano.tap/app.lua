@@ -4,7 +4,7 @@ local note_names = {"C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5", "D5", "E5", 
 local semitones_from_a4 = {-9, -7, -5, -4, -2, 0, 2, 3, 5, 7, 8, 10}
 local notes = {}
 local voices = {false, false, false, false, false}
-local waveforms = {"triangle", "square", "sawtooth", "noise", "sine"}
+local waveforms = {"triangle", "square", "sawtooth", "noise", "sine", "organ"}
 local waveform_index = 1
 local note_duration = 0.1
 
