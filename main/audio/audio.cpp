@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -29,6 +30,7 @@ constexpr int speaker_channel = 0;
 constexpr std::size_t block_samples = 64; // Frames per PCM block and DMA buffer.
 constexpr std::size_t queue_depth = 32;
 static_assert(max_sfx_notes <= queue_depth);
+constexpr unsigned playback_slot_mask = (1u << std::bit_width(queue_depth)) - 1;
 constexpr std::size_t queue_count = voice_count + 1; // One extra queue for mixer-wide commands.
 constexpr unsigned table_bits = 10;
 constexpr unsigned phase_fraction_bits = 32 - table_bits;
@@ -51,6 +53,7 @@ struct Command {
     int tone_volume = gain_max;
     Command* notes = nullptr; // The queue owns this array until the effect starts.
     unsigned note_count = 0;
+    unsigned generation = 0;
 };
 
 bool valid_note(const Note& note)
@@ -101,10 +104,24 @@ unsigned playback_slots(const Command& command)
     return command.action == Action::PlayTone || command.action == Action::PlayWav;
 }
 
-// Explicit playback reserves one slot per sound or note until it starts.
-// Automatic playback starts on an idle voice without occupying its pending queue.
+// Store the generation and slot count together so the mixer can release slots
+// while a producer replaces the queue. Superseded commands release no slots.
 std::array<std::atomic<unsigned>, voice_count> pending_playback{};
 std::atomic<unsigned> mixer_busy_voices{0};
+
+unsigned playback_generation(unsigned state)
+{
+    return state & ~playback_slot_mask;
+}
+
+void release_playback_slots(std::size_t voice, unsigned generation, unsigned slots)
+{
+    auto& pending = pending_playback[voice];
+    auto state = pending.load();
+    while (playback_generation(state) == generation &&
+           !pending.compare_exchange_weak(state, state - slots)) {
+    }
+}
 
 void discard(const Command& command)
 {
@@ -113,7 +130,7 @@ void discard(const Command& command)
     }
     delete[] command.notes;
     if (const auto slots = playback_slots(command)) {
-        pending_playback[command.voice] -= slots;
+        release_playback_slots(command.voice, command.generation, slots);
     }
 }
 
@@ -132,24 +149,17 @@ struct Voice {
     {
         remaining = 0;
         sound.reset();
-        if (effect) {
-            const auto voice = effect[next_note].voice;
-            if (voice < voice_count) {
-                pending_playback[voice] -= note_count - next_note;
-            }
-            effect.reset();
-        }
-        while (queued_count != 0) {
-            discard(pop());
-        }
+        clear_queue();
     }
 
     void apply(const Command& command, const Wavetables& tables)
     {
         switch (command.action) {
+        case Action::PlaySfx:
+            clear_queue();
+            [[fallthrough]];
         case Action::PlayTone:
         case Action::PlayWav:
-        case Action::PlaySfx:
             if (remaining == 0 && !effect && queued_count == 0) {
                 start(command);
             } else {
@@ -231,6 +241,7 @@ private:
     std::unique_ptr<Command[]> effect;
     unsigned next_note = 0;
     unsigned note_count = 0;
+    unsigned effect_generation = 0;
     bool last_was_tone = false;
     bool releasing = false;
 
@@ -242,30 +253,45 @@ private:
         return command;
     }
 
+    void clear_queue()
+    {
+        if (effect) {
+            const auto voice = effect[next_note].voice;
+            if (voice < voice_count) {
+                release_playback_slots(voice, effect_generation, note_count - next_note);
+            }
+            effect.reset();
+        }
+        while (queued_count != 0) {
+            discard(pop());
+        }
+    }
+
     void start(const Command& command)
     {
         if (command.action == Action::PlaySfx) {
             effect.reset(command.notes);
             note_count = command.note_count;
+            effect_generation = command.generation;
             next_note = 0;
             start_next_note();
         } else {
-            start_sound(command);
+            start_sound(command, command.generation);
         }
     }
 
     void start_next_note()
     {
-        start_sound(effect[next_note++]);
+        start_sound(effect[next_note++], effect_generation);
         if (next_note == note_count) {
             effect.reset();
         }
     }
 
-    void start_sound(const Command& command)
+    void start_sound(const Command& command, unsigned generation)
     {
         if (playback_slots(command)) {
-            --pending_playback[command.voice];
+            release_playback_slots(command.voice, generation, 1);
         }
         if (envelope == 0 || !last_was_tone) {
             phase = 0;
@@ -339,7 +365,7 @@ void drain_commands()
     }
 }
 
-bool enqueue(const Command& command)
+bool enqueue(Command command)
 {
     const bool stop_all = command.action == Action::Stop && command.voice == all_voices;
     if (!command_gate || xSemaphoreTake(command_gate, stop_all ? portMAX_DELAY : 0) != pdTRUE) {
@@ -354,13 +380,25 @@ bool enqueue(const Command& command)
     bool queued = false;
     if (ready.load()) {
         const auto slots = playback_slots(command);
-        if (slots == 0 || pending_playback[command.voice].load() + slots <= queue_depth) {
-            if (slots != 0) {
-                pending_playback[command.voice] += slots;
-            }
+        if (slots == 0) {
             queued = xQueueSend(command_queues[command.voice], &command, 0) == pdPASS;
-            if (slots != 0 && !queued) {
-                pending_playback[command.voice] -= slots;
+        } else {
+            auto& pending = pending_playback[command.voice];
+            const auto state = pending.load();
+            command.generation = playback_generation(state);
+            if (command.action == Action::PlaySfx) {
+                // Use the shared queue so even a full voice queue can be replaced.
+                command.generation += playback_slot_mask + 1;
+                queued = xQueueSend(command_queues[all_voices], &command, 0) == pdPASS;
+                if (queued) {
+                    pending.store(command.generation | slots);
+                }
+            } else if ((state & playback_slot_mask) + slots <= queue_depth) {
+                pending += slots;
+                queued = xQueueSend(command_queues[command.voice], &command, 0) == pdPASS;
+                if (!queued) {
+                    pending -= slots;
+                }
             }
         }
     }
@@ -398,8 +436,12 @@ void dispatch_commands(std::array<Voice, voice_count>& voices, const Wavetables&
         for (std::size_t i = 0; i < count; ++i) {
             const auto& command = pending[i];
             if (command.voice != all_voices) {
-                // Publish busy before starting playback can release its pending slot.
                 if (playback_slots(command) != 0) {
+                    if (command.generation != playback_generation(pending_playback[command.voice].load())) {
+                        discard(command);
+                        continue;
+                    }
+                    // Publish busy before starting playback can release its pending slot.
                     mixer_busy_voices.fetch_or(1u << command.voice);
                 }
                 voices[command.voice].apply(command, tables);
@@ -578,7 +620,8 @@ bool is_idle(std::size_t voice)
         return false;
     }
     const auto voice_idle = [](std::size_t index) {
-        return pending_playback[index].load() == 0 && (mixer_busy_voices.load() & (1u << index)) == 0;
+        return (pending_playback[index].load() & playback_slot_mask) == 0 &&
+               (mixer_busy_voices.load() & (1u << index)) == 0;
     };
     if (voice != all_voices) {
         return voice_idle(voice);

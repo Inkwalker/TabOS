@@ -2,12 +2,12 @@
 
 Audio uses six voices numbered 1–6. Each voice plays an oscillator or a loaded WAV sound. Available waveforms are `"sine"`, `"square"`, `"sawtooth"`, `"triangle"`, `"organ"`, and `"noise"`. The organ waveform has two triangular lobes of different heights per cycle. Noise generates a fresh pseudorandom value per sample. Its sound is independent of the frequency setting.
 
-Each voice has its own 32-command queue. Automatic voice selection and master volume use a separate 32-command queue. The mixer dispatches commands in submission order across all queues. Each voice plays its queued tones and WAVs in order, without a gap or fade between them.
+Each voice has its own 32-command queue. Sound effects, automatic voice selection, and master volume use a shared 32-command queue. The mixer dispatches commands in submission order across all queues. Each voice plays its queued tones and WAVs in order, without a gap or fade between them.
 
 | API | Behavior |
 | --- | --- |
 | `audio.play_tone(voice, hz, waveform, volume, duration)` | Queue an oscillator tone for the specified duration in seconds. The tone's `volume` sets its oscillator amplitude. |
-| `audio.sfx(sound [, voice])` | Queue a synthesized sound effect. Pass a voice number from 1 to 6 to append it to that voice. When omitted or `nil`, the mixer picks the first idle voice or drops the effect if all voices are busy. |
+| `audio.sfx(sound [, voice])` | Queue a synthesized sound effect. Pass a voice number from 1 to 6 to replace that voice's waiting sounds. When omitted or `nil`, the mixer picks the first idle voice or drops the effect if all voices are busy. |
 | `audio.stop([voice])` | Cancel a voice's current and queued sounds and release its output. When omitted or `nil`, discard pending commands from every queue and stop all voices, even when queues are full. |
 | `audio.idle([voice])` | Return whether a voice is idle. When omitted or `nil`, return whether any voice is idle. |
 | `audio.set_frequency(voice, frequency)` | Change an active oscillator's frequency. For noise, this sets the frequency used when switching to a pitched waveform. Stopped voices and WAV playback are unaffected. |
@@ -34,7 +34,7 @@ local pickup = {
 }
 
 audio.sfx(pickup)     -- Pick an idle voice.
-audio.sfx(pickup, 3)  -- Append to voice 3.
+audio.sfx(pickup, 3)  -- Replace sounds waiting on voice 3.
 ```
 
-The call copies the entire array and returns `true` when the request is queued. A specified voice needs room for every note in its queue. A malformed array, invalid voice, or unavailable queue returns `false, error` without queueing any notes. `audio.stop(voice)` cancels the effect along with the rest of that voice's playback.
+The call copies the entire array and returns `true` when the request is queued. On a specified voice, it discards waiting tones, WAVs, and later notes in an earlier effect. The note or WAV already playing finishes before the new effect starts. A malformed array, invalid voice, or unavailable queue returns `false, error` and leaves playback as it was. `audio.stop(voice)` cancels the effect along with the rest of that voice's playback.

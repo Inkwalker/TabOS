@@ -32,6 +32,7 @@ audio = {}
 function audio.play_tone(voice, hz, waveform, volume, duration) end
 
 ---Queue a sequence of 1–32 notes as one request. The notes play in array order.
+---With a voice, replace its waiting sounds and let its current note or WAV finish.
 ---With no voice, the mixer picks the first idle voice or drops the effect if all voices are busy.
 ---@param sound audio.SfxNote[] Consecutive notes starting at index 1. Copied on submission.
 ---@param voice? integer Voice number (1–6), or nil for automatic selection.

@@ -36,7 +36,7 @@ bool post(Action action, std::size_t voice, double value = 0, Waveform waveform 
 bool is_idle(std::size_t voice);
 // Duration is in seconds. Volume is the oscillator gain (0..1), scaled by voice gain.
 bool play_tone(std::size_t voice, double hz, Waveform waveform, double volume, double duration);
-// Copies the notes. all_voices selects an idle voice as for play_wav.
+// Copies the notes and replaces pending playback. all_voices selects an idle voice as for play_wav.
 // Returns nullptr on admission, or a static error message.
 const char* play_sfx(std::size_t voice, std::span<const Note> notes);
 // all_voices selects the first idle voice at dispatch, or drops the sound if all are busy.
