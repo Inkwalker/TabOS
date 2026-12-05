@@ -5,10 +5,17 @@
 ---| "square"
 ---| "sawtooth"
 ---| "triangle"
+---| "organ"
 ---| "noise"
 
 ---An opaque loaded WAV sound. Memory is released by garbage collection.
 ---@class audio.Sound
+
+---@class audio.SfxNote
+---@field hz number Frequency in Hz, strictly above 0 and below 11025.
+---@field waveform audio.Waveform
+---@field volume number Linear oscillator gain (0–1), multiplied by the voice gain.
+---@field duration number Positive duration in seconds.
 
 ---TabOS audio: six voices (1–6), each playing an oscillator or WAV sound.
 ---Playback and setter calls return whether the command was queued.
@@ -19,15 +26,28 @@ audio = {}
 ---@param voice integer Voice number (1–6).
 ---@param hz number Frequency in Hz, strictly above 0 and below 11025. Noise has no audible pitch.
 ---@param waveform audio.Waveform
----@param volume number Linear voice gain (0–1).
+---@param volume number Linear oscillator gain (0–1), multiplied by the voice gain.
 ---@param duration number Positive duration in seconds.
 ---@return boolean queued
 function audio.play_tone(voice, hz, waveform, volume, duration) end
+
+---Queue a sequence of 1–32 notes as one request. The notes play in array order.
+---With no voice, the mixer picks the first idle voice or drops the effect if all voices are busy.
+---@param sound audio.SfxNote[] Consecutive notes starting at index 1. Copied on submission.
+---@param voice? integer Voice number (1–6), or nil for automatic selection.
+---@return boolean queued
+---@return string? error Validation or queue error when queued is false.
+function audio.sfx(sound, voice) end
 
 ---Cancel current and queued playback for a voice, or all voices when omitted or nil.
 ---@param voice? integer Voice number (1–6); nil stops all voices.
 ---@return boolean queued
 function audio.stop(voice) end
+
+---Check whether a voice has finished playback and release and has no queued sounds.
+---@param voice? integer Voice number (1–6), or nil to check whether any voice is idle.
+---@return boolean idle False when audio is unavailable.
+function audio.idle(voice) end
 
 ---Change an active oscillator's frequency. Noise uses this setting when switched to a pitched waveform.
 ---@param voice integer Voice number (1–6).
@@ -42,7 +62,8 @@ function audio.set_frequency(voice, frequency) end
 ---@return boolean queued
 function audio.set_waveform(voice, waveform) end
 
----Set a voice's gain.
+---Set the gain applied to a voice's current and future notes and WAVs.
+---This gain persists across sounds and stops.
 ---@param voice integer Voice number (1–6).
 ---@param volume number Linear gain (0–1).
 ---@return boolean queued

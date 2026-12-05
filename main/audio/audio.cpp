@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
+#include <new>
 #include <numbers>
 
 #include "M5Unified.h"
@@ -26,6 +28,7 @@ constexpr UBaseType_t speaker_priority = 3;
 constexpr int speaker_channel = 0;
 constexpr std::size_t block_samples = 64; // Frames per PCM block and DMA buffer.
 constexpr std::size_t queue_depth = 32;
+static_assert(max_sfx_notes <= queue_depth);
 constexpr std::size_t queue_count = voice_count + 1; // One extra queue for mixer-wide commands.
 constexpr unsigned table_bits = 10;
 constexpr unsigned phase_fraction_bits = 32 - table_bits;
@@ -46,7 +49,25 @@ struct Command {
     Sound* sound = nullptr; // The queue owns one reference for a PlayWav command.
     uint32_t tone_samples = 0;
     int tone_volume = gain_max;
+    Command* notes = nullptr; // The queue owns this array until the effect starts.
+    unsigned note_count = 0;
 };
+
+bool valid_note(const Note& note)
+{
+    return note.hz > 0 && note.hz < sample_rate / 2 &&
+           note.waveform >= Waveform::Sine && note.waveform < Waveform::Count &&
+           note.volume >= 0 && note.volume <= 1 &&
+           note.duration > 0 && note.duration <= max_tone_duration;
+}
+
+Command tone_command(std::size_t voice, const Note& note)
+{
+    Command command{Action::PlayTone, voice, note.hz, note.waveform};
+    command.tone_samples = static_cast<uint32_t>(std::max(1.0, std::round(note.duration * sample_rate)));
+    command.tone_volume = std::lround(note.volume * gain_max);
+    return command;
+}
 
 using Wavetable = std::array<int8_t, table_size>;
 using Wavetables = std::array<Wavetable, static_cast<std::size_t>(Waveform::Noise)>;
@@ -69,14 +90,32 @@ constexpr uint32_t matching_phase(const Wavetable& table, int amplitude)
     return static_cast<uint32_t>(closest) << phase_fraction_bits;
 }
 
-bool is_voice_playback(const Command& command)
+unsigned playback_slots(const Command& command)
 {
-    return command.voice < voice_count &&
-           (command.action == Action::PlayTone || command.action == Action::PlayWav);
+    if (command.voice >= voice_count) {
+        return 0;
+    }
+    if (command.action == Action::PlaySfx) {
+        return command.note_count;
+    }
+    return command.action == Action::PlayTone || command.action == Action::PlayWav;
 }
 
-// A playback command keeps its slot until it starts, even after dispatch to the mixer.
+// Explicit playback reserves one slot per sound or note until it starts.
+// Automatic playback starts on an idle voice without occupying its pending queue.
 std::array<std::atomic<unsigned>, voice_count> pending_playback{};
+std::atomic<unsigned> mixer_busy_voices{0};
+
+void discard(const Command& command)
+{
+    if (command.sound) {
+        command.sound->release();
+    }
+    delete[] command.notes;
+    if (const auto slots = playback_slots(command)) {
+        pending_playback[command.voice] -= slots;
+    }
+}
 
 struct Voice {
     void seed_noise(uint32_t seed)
@@ -86,19 +125,22 @@ struct Voice {
 
     bool idle() const
     {
-        return remaining == 0 && queued_count == 0 && envelope == 0;
+        return remaining == 0 && !effect && queued_count == 0 && envelope == 0;
     }
 
     void stop()
     {
         remaining = 0;
         sound.reset();
-        while (queued_count != 0) {
-            const auto& pending = pop();
-            if (pending.sound) {
-                pending.sound->release();
+        if (effect) {
+            const auto voice = effect[next_note].voice;
+            if (voice < voice_count) {
+                pending_playback[voice] -= note_count - next_note;
             }
-            --pending_playback[pending.voice];
+            effect.reset();
+        }
+        while (queued_count != 0) {
+            discard(pop());
         }
     }
 
@@ -107,7 +149,8 @@ struct Voice {
         switch (command.action) {
         case Action::PlayTone:
         case Action::PlayWav:
-            if (remaining == 0 && queued_count == 0) {
+        case Action::PlaySfx:
+            if (remaining == 0 && !effect && queued_count == 0) {
                 start(command);
             } else {
                 queued[(queued_head + queued_count) % queued.size()] = command;
@@ -131,15 +174,20 @@ struct Voice {
             }
             break;
         case Action::SetVolume:
-            volume = std::lround(command.value * gain_max);
+            voice_gain = std::lround(command.value * gain_max);
+            update_gain();
             break;
         }
     }
 
     int8_t sample(const Wavetables& tables)
     {
-        if (remaining == 0 && queued_count != 0) {
-            start(pop());
+        if (remaining == 0) {
+            if (effect) {
+                start_next_note();
+            } else if (queued_count != 0) {
+                start(pop());
+            }
         }
         if (remaining != 0) {
             last_source = sound ? sound->sample(sound_position++) : oscillator_sample(tables);
@@ -175,9 +223,14 @@ private:
     uint32_t noise_state = 1;
     int last_source = 0;
     int envelope = 0;
-    int volume = gain_max;
+    int voice_gain = gain_max;
+    int source_gain = gain_max;
+    int output_gain = gain_max;
     Waveform waveform = Waveform::Sine;
     SoundRef sound;
+    std::unique_ptr<Command[]> effect;
+    unsigned next_note = 0;
+    unsigned note_count = 0;
     bool last_was_tone = false;
     bool releasing = false;
 
@@ -191,7 +244,27 @@ private:
 
     void start(const Command& command)
     {
-        if (is_voice_playback(command)) {
+        if (command.action == Action::PlaySfx) {
+            effect.reset(command.notes);
+            note_count = command.note_count;
+            next_note = 0;
+            start_next_note();
+        } else {
+            start_sound(command);
+        }
+    }
+
+    void start_next_note()
+    {
+        start_sound(effect[next_note++]);
+        if (next_note == note_count) {
+            effect.reset();
+        }
+    }
+
+    void start_sound(const Command& command)
+    {
+        if (playback_slots(command)) {
             --pending_playback[command.voice];
         }
         if (envelope == 0 || !last_was_tone) {
@@ -203,10 +276,11 @@ private:
         releasing = false;
 
         last_was_tone = command.action == Action::PlayTone;
+        source_gain = last_was_tone ? command.tone_volume : gain_max;
+        update_gain();
         if (last_was_tone) {
             remaining = command.tone_samples;
             waveform = command.waveform;
-            volume = command.tone_volume;
             set_frequency(command.value);
         } else {
             sound.reset(command.sound);
@@ -231,7 +305,12 @@ private:
 
     int8_t output() const
     {
-        return static_cast<int8_t>(last_source * envelope * volume / (envelope_max * gain_max));
+        return static_cast<int8_t>(last_source * envelope * output_gain / (envelope_max * gain_max));
+    }
+
+    void update_gain()
+    {
+        output_gain = (source_gain * voice_gain + gain_max / 2) / gain_max;
     }
 
     void set_frequency(double frequency)
@@ -256,12 +335,7 @@ void drain_commands()
 {
     Command pending;
     while (receive_command(pending)) {
-        if (pending.sound) {
-            pending.sound->release();
-        }
-        if (is_voice_playback(pending)) {
-            --pending_playback[pending.voice];
-        }
+        discard(pending);
     }
 }
 
@@ -279,14 +353,14 @@ bool enqueue(const Command& command)
     }
     bool queued = false;
     if (ready.load()) {
-        const bool voice_playback = is_voice_playback(command);
-        if (!voice_playback || pending_playback[command.voice].load() < queue_depth) {
-            if (voice_playback) {
-                ++pending_playback[command.voice];
+        const auto slots = playback_slots(command);
+        if (slots == 0 || pending_playback[command.voice].load() + slots <= queue_depth) {
+            if (slots != 0) {
+                pending_playback[command.voice] += slots;
             }
             queued = xQueueSend(command_queues[command.voice], &command, 0) == pdPASS;
-            if (voice_playback && !queued) {
-                --pending_playback[command.voice];
+            if (slots != 0 && !queued) {
+                pending_playback[command.voice] -= slots;
             }
         }
     }
@@ -324,15 +398,20 @@ void dispatch_commands(std::array<Voice, voice_count>& voices, const Wavetables&
         for (std::size_t i = 0; i < count; ++i) {
             const auto& command = pending[i];
             if (command.voice != all_voices) {
+                // Publish busy before starting playback can release its pending slot.
+                if (playback_slots(command) != 0) {
+                    mixer_busy_voices.fetch_or(1u << command.voice);
+                }
                 voices[command.voice].apply(command, tables);
-            } else if (command.action == Action::PlayWav) {
+            } else if (command.action == Action::PlayWav || command.action == Action::PlaySfx) {
                 const auto idle = std::find_if(voices.begin(), voices.end(), [](const Voice& voice) {
                     return voice.idle();
                 });
                 if (idle != voices.end()) {
+                    mixer_busy_voices.fetch_or(1u << (idle - voices.begin()));
                     idle->apply(command, tables);
                 } else {
-                    command.sound->release();
+                    discard(command);
                 }
             } else if (command.action == Action::SetVolume) {
                 master_volume = std::lround(command.value * gain_max);
@@ -343,6 +422,17 @@ void dispatch_commands(std::array<Voice, voice_count>& voices, const Wavetables&
             }
         }
     }
+}
+
+void publish_busy_voices(const std::array<Voice, voice_count>& voices)
+{
+    unsigned busy = 0;
+    for (std::size_t i = 0; i < voices.size(); ++i) {
+        if (!voices[i].idle()) {
+            busy |= 1u << i;
+        }
+    }
+    mixer_busy_voices.store(busy);
 }
 
 void task(void* context)
@@ -397,6 +487,7 @@ void task(void* context)
                 }
                 sample = static_cast<int16_t>(mix * master_volume * pcm_scale / (gain_max * mix_divisor));
             }
+            publish_busy_voices(voices);
 
             if (!M5.Speaker.playRaw(buffer.data(), buffer.size(), sample_rate, false, 1, speaker_channel)) {
                 discard_pending_commands();
@@ -474,25 +565,60 @@ bool post(Action action, std::size_t voice, double value, Waveform waveform)
         (action == Action::SetFrequency && !(value > 0 && value < sample_rate / 2)) ||
         (action == Action::SetVolume && !(value >= 0 && value <= 1)) ||
         (action == Action::SetWaveform && (waveform < Waveform::Sine || waveform >= Waveform::Count)) ||
-        action == Action::PlayWav || action == Action::PlayTone) {
+        action == Action::PlayWav || action == Action::PlayTone || action == Action::PlaySfx) {
         return false;
     }
     const Command command{action, voice, value, waveform};
     return enqueue(command);
 }
 
-bool play_tone(std::size_t voice, double hz, Waveform waveform, double volume, double duration)
+bool is_idle(std::size_t voice)
 {
-    if (voice >= voice_count || !(hz > 0 && hz < sample_rate / 2) ||
-        waveform < Waveform::Sine || waveform >= Waveform::Count ||
-        !(volume >= 0 && volume <= 1) || !(duration > 0 && duration <= max_tone_duration)) {
+    if (!ready.load() || voice > all_voices) {
         return false;
     }
+    const auto voice_idle = [](std::size_t index) {
+        return pending_playback[index].load() == 0 && (mixer_busy_voices.load() & (1u << index)) == 0;
+    };
+    if (voice != all_voices) {
+        return voice_idle(voice);
+    }
+    for (std::size_t index = 0; index < voice_count; ++index) {
+        if (voice_idle(index)) {
+            return true;
+        }
+    }
+    return false;
+}
 
-    Command command{Action::PlayTone, voice, hz, waveform};
-    command.tone_samples = static_cast<uint32_t>(std::max(1.0, std::round(duration * sample_rate)));
-    command.tone_volume = std::lround(volume * gain_max);
-    return enqueue(command);
+bool play_tone(std::size_t voice, double hz, Waveform waveform, double volume, double duration)
+{
+    const Note note{hz, waveform, volume, duration};
+    return voice < voice_count && valid_note(note) && enqueue(tone_command(voice, note));
+}
+
+const char* play_sfx(std::size_t voice, std::span<const Note> notes)
+{
+    if (voice > all_voices || notes.empty() || notes.size() > max_sfx_notes ||
+        !std::all_of(notes.begin(), notes.end(), valid_note)) {
+        return "invalid sound effect";
+    }
+
+    std::unique_ptr<Command[]> commands(new (std::nothrow) Command[notes.size()]);
+    if (!commands) {
+        return "out of memory copying sound effect";
+    }
+    for (std::size_t i = 0; i < notes.size(); ++i) {
+        commands[i] = tone_command(voice, notes[i]);
+    }
+    Command command{Action::PlaySfx, voice, 0, Waveform::Sine};
+    command.notes = commands.get();
+    command.note_count = static_cast<unsigned>(notes.size());
+    if (!enqueue(command)) {
+        return "audio queue is full or unavailable";
+    }
+    commands.release();
+    return nullptr;
 }
 
 bool play_wav(std::size_t voice, Sound& sound)

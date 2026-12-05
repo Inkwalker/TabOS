@@ -1,7 +1,10 @@
 #include "audio.hpp"
 #include "sound.hpp"
 
+#include <array>
 #include <cstring>
+#include <limits>
+#include <string_view>
 
 #include "lua/module_definition.hpp"
 
@@ -13,6 +16,8 @@ namespace tabos::audio {
 namespace {
 
 constexpr const char* sound_type = "audio.Sound";
+constexpr const char* const waveform_names[] = {"sine", "square", "sawtooth", "triangle", "organ", "noise", nullptr};
+static_assert(std::size(waveform_names) == static_cast<std::size_t>(Waveform::Count) + 1);
 
 std::size_t check_voice(lua_State* state)
 {
@@ -78,8 +83,7 @@ double check_frequency(lua_State* state, int argument)
 
 Waveform check_waveform(lua_State* state, int argument)
 {
-    const char* const options[] = {"sine", "square", "sawtooth", "triangle", "organ", "noise", nullptr};
-    return static_cast<Waveform>(luaL_checkoption(state, argument, nullptr, options));
+    return static_cast<Waveform>(luaL_checkoption(state, argument, nullptr, waveform_names));
 }
 
 int play_tone(lua_State* state)
@@ -92,6 +96,124 @@ int play_tone(lua_State* state)
     luaL_argcheck(state, duration > 0 && duration <= max_tone_duration, 5,
                   "expected a positive duration in seconds within the supported range");
     lua_pushboolean(state, play_tone(voice, hz, waveform, volume, duration));
+    return 1;
+}
+
+std::string_view raw_string(lua_State* state, int index)
+{
+    if (lua_type(state, index) != LUA_TSTRING) {
+        return {};
+    }
+    std::size_t length;
+    const auto* value = lua_tolstring(state, index, &length);
+    return {value, length};
+}
+
+double note_number(lua_State* state, int table, const char* field)
+{
+    lua_pushstring(state, field);
+    const auto type = lua_rawget(state, table);
+    const auto value = type == LUA_TNUMBER ? lua_tonumber(state, -1) : std::numeric_limits<double>::quiet_NaN();
+    lua_pop(state, 1);
+    return value;
+}
+
+const char* read_note(lua_State* state, int table, Note& note)
+{
+    note.hz = note_number(state, table, "hz");
+    if (!(note.hz > 0 && note.hz < sample_rate / 2)) {
+        return ".hz must be a number above 0 and below 11025";
+    }
+    note.volume = note_number(state, table, "volume");
+    if (!(note.volume >= 0 && note.volume <= 1)) {
+        return ".volume must be a number from 0 to 1";
+    }
+    note.duration = note_number(state, table, "duration");
+    if (!(note.duration > 0 && note.duration <= max_tone_duration)) {
+        return ".duration must be a positive number of seconds within the supported range";
+    }
+
+    lua_pushliteral(state, "waveform");
+    lua_rawget(state, table);
+    const auto waveform = raw_string(state, -1);
+    std::size_t index = 0;
+    while (waveform_names[index] && waveform != waveform_names[index]) {
+        ++index;
+    }
+    lua_pop(state, 1);
+    if (!waveform_names[index]) {
+        return ".waveform must be sine, square, sawtooth, triangle, organ, or noise";
+    }
+    note.waveform = static_cast<Waveform>(index);
+
+    lua_pushnil(state);
+    while (lua_next(state, table) != 0) {
+        const auto key = raw_string(state, -2);
+        if (key != "hz" && key != "waveform" && key != "volume" && key != "duration") {
+            lua_pop(state, 2);
+            return " contains an unknown field";
+        }
+        lua_pop(state, 1);
+    }
+    return nullptr;
+}
+
+int sfx_error(lua_State* state, const char* message, int note = 0)
+{
+    lua_pushboolean(state, false);
+    if (note != 0) {
+        lua_pushfstring(state, "sound[%d]%s", note, message);
+    } else {
+        lua_pushstring(state, message);
+    }
+    return 2;
+}
+
+int sfx(lua_State* state)
+{
+    if (!lua_istable(state, 1)) {
+        return sfx_error(state, "sound must be an array of notes");
+    }
+    std::size_t voice = all_voices;
+    if (!lua_isnoneornil(state, 2)) {
+        const auto value = lua_tointeger(state, 2);
+        if (lua_type(state, 2) != LUA_TNUMBER || value < 1 || value > static_cast<lua_Integer>(voice_count)) {
+            return sfx_error(state, "voice must be an integer from 1 to 6");
+        }
+        voice = static_cast<std::size_t>(value - 1);
+    }
+
+    // Lua's length operator can return any border of a sparse array.
+    lua_Integer last = 0;
+    lua_pushnil(state);
+    while (lua_next(state, 1) != 0) {
+        const auto index = lua_tointeger(state, -2);
+        if (!lua_isinteger(state, -2) || index < 1 || index > static_cast<lua_Integer>(max_sfx_notes)) {
+            return sfx_error(state, "sound must use consecutive integer keys from 1 to at most 32");
+        }
+        if (index > last) {
+            last = index;
+        }
+        lua_pop(state, 1);
+    }
+    if (last == 0) {
+        return sfx_error(state, "sound must contain at least one note");
+    }
+
+    std::array<Note, max_sfx_notes> notes;
+    for (lua_Integer i = 1; i <= last; ++i) {
+        if (lua_rawgeti(state, 1, i) != LUA_TTABLE) {
+            return sfx_error(state, " must be a note table", static_cast<int>(i));
+        }
+        if (const auto* error = read_note(state, lua_gettop(state), notes[i - 1])) {
+            return sfx_error(state, error, static_cast<int>(i));
+        }
+        lua_pop(state, 1);
+    }
+    if (const auto* error = play_sfx(voice, {notes.data(), static_cast<std::size_t>(last)})) {
+        return sfx_error(state, error);
+    }
+    lua_pushboolean(state, true);
     return 1;
 }
 
@@ -119,6 +241,13 @@ int command(lua_State* state)
     return 1;
 }
 
+int idle(lua_State* state)
+{
+    const auto voice = lua_isnoneornil(state, 1) ? all_voices : check_voice(state);
+    lua_pushboolean(state, is_idle(voice));
+    return 1;
+}
+
 int set_master_volume(lua_State* state)
 {
     lua_pushboolean(state, post(Action::SetVolume, all_voices, check_volume(state, 1)));
@@ -139,7 +268,9 @@ int push_audio_table(lua_State* state)
         {"load", load_sound},
         {"play_wav", play_wav},
         {"play_tone", play_tone},
+        {"sfx", sfx},
         {"stop", command<Action::Stop>},
+        {"idle", idle},
         {"set_frequency", command<Action::SetFrequency>},
         {"set_waveform", command<Action::SetWaveform>},
         {"set_volume", command<Action::SetVolume>},

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 #include "lua/lua_vm.hpp"
 
@@ -11,11 +12,19 @@ class Sound;
 
 inline constexpr std::size_t voice_count = 6;
 inline constexpr std::size_t all_voices = voice_count;
+inline constexpr std::size_t max_sfx_notes = 32;
 inline constexpr unsigned sample_rate = 22050;
 inline constexpr double max_tone_duration = UINT32_MAX / static_cast<double>(sample_rate);
 
-enum class Action { PlayTone, Stop, SetFrequency, SetWaveform, SetVolume, PlayWav };
+enum class Action { PlayTone, Stop, SetFrequency, SetWaveform, SetVolume, PlayWav, PlaySfx };
 enum class Waveform { Sine, Square, Sawtooth, Triangle, Organ, Noise, Count };
+
+struct Note {
+    double hz;
+    Waveform waveform;
+    double volume;
+    double duration;
+};
 
 // Initialize once after M5.begin() and before starting Lua.
 bool init();
@@ -23,8 +32,13 @@ bool init();
 // Voice is zero-based. all_voices stops every voice or sets the master volume.
 // The value is Hz for SetFrequency, or a linear gain (0..1) for SetVolume.
 bool post(Action action, std::size_t voice, double value = 0, Waveform waveform = Waveform::Sine);
-// Duration is in seconds and volume is a linear gain (0..1).
+// all_voices checks whether any voice is idle. Returns false if audio is unavailable.
+bool is_idle(std::size_t voice);
+// Duration is in seconds. Volume is the oscillator gain (0..1), scaled by voice gain.
 bool play_tone(std::size_t voice, double hz, Waveform waveform, double volume, double duration);
+// Copies the notes. all_voices selects an idle voice as for play_wav.
+// Returns nullptr on admission, or a static error message.
+const char* play_sfx(std::size_t voice, std::span<const Note> notes);
 // all_voices selects the first idle voice at dispatch, or drops the sound if all are busy.
 bool play_wav(std::size_t voice, Sound& sound);
 lua_vm::Module lua_module();

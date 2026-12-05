@@ -6,15 +6,35 @@ Each voice has its own 32-command queue. Automatic voice selection and master vo
 
 | API | Behavior |
 | --- | --- |
-| `audio.play_tone(voice, hz, waveform, volume, duration)` | Queue an oscillator tone for the specified duration in seconds. The volume sets the voice's gain when the tone starts. |
+| `audio.play_tone(voice, hz, waveform, volume, duration)` | Queue an oscillator tone for the specified duration in seconds. The tone's `volume` sets its oscillator amplitude. |
+| `audio.sfx(sound [, voice])` | Queue a synthesized sound effect. Pass a voice number from 1 to 6 to append it to that voice. When omitted or `nil`, the mixer picks the first idle voice or drops the effect if all voices are busy. |
 | `audio.stop([voice])` | Cancel a voice's current and queued sounds and release its output. When omitted or `nil`, discard pending commands from every queue and stop all voices, even when queues are full. |
+| `audio.idle([voice])` | Return whether a voice is idle. When omitted or `nil`, return whether any voice is idle. |
 | `audio.set_frequency(voice, frequency)` | Change an active oscillator's frequency. For noise, this sets the frequency used when switching to a pitched waveform. Stopped voices and WAV playback are unaffected. |
 | `audio.set_waveform(voice, waveform)` | Change an active oscillator's waveform while preserving its frequency, volume, and envelope. Stopped voices and WAV playback are unaffected. |
-| `audio.set_volume(voice, volume)` | Set a voice's gain. |
+| `audio.set_volume(voice, volume)` | Set the gain applied to a voice's current and future playback. |
 | `audio.set_master_volume(volume)` | Set the overall output gain. |
 | `audio.load(path)` | Load an 8-bit PCM WAV at 22050 Hz, mono or stereo. Return a sound object, or `nil, error` on failure. |
 | `audio.play_wav(voice, sound)` | Play a loaded sound once for the duration of the WAV. A `nil` voice selects the first idle voice when the command is processed, or drops the sound if all voices are busy. |
 
 Frequencies must be above 0 and below 11025 Hz. Volumes are linear gains from 0 to 1. Tone durations must be positive and fit within 4,294,967,295 frames at 22,050 Hz. The mixer rounds each duration to the nearest frame, with a minimum of one frame.
 
+Each voice starts with gain `1`. A synthesized note's oscillator amplitude is multiplied by the voice gain. A WAV's original samples are also scaled by the voice gain. For example, a note with volume `0.6` on a voice set to `0.5` plays at `0.3` before the envelope and master gain. Voice gain persists across notes, WAVs, and stops.
+
+A voice is idle when it has no current or queued playback and its release has finished. Automatically assigned sounds affect the result once the mixer assigns them a voice. `audio.idle` returns `false` when audio is unavailable.
+
 A silent voice fades in during its first sound. Once a voice runs out of sounds, it fades out after the final sound's duration. Consecutive tones keep the oscillator phase. Playback and setter calls return whether the command was queued. An automatically assigned WAV can still be dropped if all voices are busy when the mixer processes it.
+
+`audio.sfx` takes an array of 1–32 notes. Each note has `hz`, `waveform`, `volume`, and `duration` fields with the same ranges and units as `audio.play_tone`. The mixer plays the notes back-to-back in array order.
+
+```lua
+local pickup = {
+    { hz = 660, waveform = "triangle", volume = 0.24, duration = 0.04 },
+    { hz = 880, waveform = "triangle", volume = 0.20, duration = 0.06 },
+}
+
+audio.sfx(pickup)     -- Pick an idle voice.
+audio.sfx(pickup, 3)  -- Append to voice 3.
+```
+
+The call copies the entire array and returns `true` when the request is queued. A specified voice needs room for every note in its queue. A malformed array, invalid voice, or unavailable queue returns `false, error` without queueing any notes. `audio.stop(voice)` cancels the effect along with the rest of that voice's playback.
