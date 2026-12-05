@@ -20,7 +20,7 @@ return function(path)
     local header = file:read("l") or ""
     header = header:gsub("^\239\187\191", "")
     assert(header:match("^pico%-8 cartridge"), "Expected a text PICO-8 cartridge")
-    local sections = {lua = {}, gfx = {}, map = {}, gff = {}}
+    local sections = {lua = {}, gfx = {}, map = {}, gff = {}, sfx = {}}
     local section, rows, lua_start
     local line_number = 1
     for raw_line in file:lines() do
@@ -35,7 +35,8 @@ return function(path)
         elseif rows then
             line = line:match("^%s*(.-)%s*$")
             if line ~= "" then
-                assert(#rows < dimensions[section][2], "Malformed __" .. section .. "__ data")
+                local height = section == "sfx" and 64 or dimensions[section][2]
+                assert(#rows < height, "Malformed __" .. section .. "__ data")
                 rows[#rows + 1] = line
             end
         end
@@ -45,5 +46,5 @@ return function(path)
     -- Map rows 32–63 share the lower half of the sprite sheet.
     local map = decode(sections.map, "map", false) .. pixels:sub(4097)
     local source = ("\n"):rep(lua_start) .. table.concat(sections.lua, "\n")
-    return source, map, decode(sections.gff, "gff", false), pixels
+    return source, map, decode(sections.gff, "gff", false), pixels, sections.sfx
 end
