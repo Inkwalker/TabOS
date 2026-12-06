@@ -57,6 +57,7 @@ Command tone_command(std::size_t voice, const Note& note)
 // while a producer replaces the queue. Superseded commands release no slots.
 std::array<std::atomic<unsigned>, voice_count> pending_playback{};
 std::atomic<unsigned> mixer_busy_voices{0};
+std::array<std::atomic<unsigned>, voice_count> mixer_note_positions{};
 
 unsigned playback_generation(unsigned state)
 {
@@ -223,10 +224,11 @@ void dispatch_commands(std::array<Voice, voice_count>& voices, int& master_volum
     }
 }
 
-void publish_busy_voices(const std::array<Voice, voice_count>& voices)
+void publish_voice_state(const std::array<Voice, voice_count>& voices)
 {
     unsigned busy = 0;
     for (std::size_t i = 0; i < voices.size(); ++i) {
+        mixer_note_positions[i].store(voices[i].position(), std::memory_order_relaxed);
         if (!voices[i].idle()) {
             busy |= 1u << i;
         }
@@ -274,7 +276,7 @@ void task(void* context)
                 }
                 sample = static_cast<int16_t>(mix * master_volume * pcm_scale / (gain_max * mix_divisor));
             }
-            publish_busy_voices(voices);
+            publish_voice_state(voices);
 
             if (!M5.Speaker.playRaw(buffer.data(), buffer.size(), sample_rate, false, 1, speaker_channel)) {
                 discard_pending_commands();
@@ -378,6 +380,14 @@ bool is_idle(std::size_t voice)
         }
     }
     return false;
+}
+
+unsigned position(std::size_t voice)
+{
+    if (voice >= voice_count || !ready.load()) {
+        return 0;
+    }
+    return mixer_note_positions[voice].load(std::memory_order_relaxed);
 }
 
 bool play_tone(std::size_t voice, double hz, Waveform waveform, double volume, double duration)

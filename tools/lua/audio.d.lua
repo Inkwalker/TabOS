@@ -53,6 +53,11 @@ function audio.stop(voice, finish_playback) end
 ---@return boolean idle False when audio is unavailable.
 function audio.idle(voice) end
 
+---Read the one-based index of the current sound-effect note, including jumps.
+---@param voice integer Voice number (1–6).
+---@return integer position 1 during a standalone tone, or 0 when no synthesized note is playing.
+function audio.position(voice) end
+
 ---Change an active oscillator's frequency. Noise uses this setting when switched to a pitched waveform.
 ---@param voice integer Voice number (1–6).
 ---@param frequency number Frequency in Hz, strictly above 0 and below 11025.

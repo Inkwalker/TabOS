@@ -267,6 +267,12 @@ int idle(lua_State* state)
     return 1;
 }
 
+int get_position(lua_State* state)
+{
+    lua_pushinteger(state, position(check_voice(state)));
+    return 1;
+}
+
 int set_master_volume(lua_State* state)
 {
     lua_pushboolean(state, post(Action::SetVolume, all_voices, check_volume(state, 1)));
@@ -290,6 +296,7 @@ int push_audio_table(lua_State* state)
         {"sfx", sfx},
         {"stop", stop},
         {"idle", idle},
+        {"position", get_position},
         {"set_frequency", command<Action::SetFrequency>},
         {"set_waveform", command<Action::SetWaveform>},
         {"set_volume", command<Action::SetVolume>},

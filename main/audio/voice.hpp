@@ -47,6 +47,11 @@ struct Voice {
         return remaining == 0 && !effect && queued_count == 0 && envelope == 0;
     }
 
+    unsigned position() const
+    {
+        return last_was_tone && (remaining != 0 || effect) ? current_note + 1 : 0;
+    }
+
     void stop(bool finish_playback = false)
     {
         if (finish_playback) {
@@ -225,6 +230,7 @@ private:
             if (playback_slots(command)) {
                 release_playback_slots(command.voice, command.generation, 1);
             }
+            current_note = 0;
             start_sound(command);
         }
     }
