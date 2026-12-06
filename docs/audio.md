@@ -1,6 +1,6 @@
 # audio
 
-Audio uses six voices numbered 1–6. Each voice plays an oscillator or a loaded WAV sound. Available waveforms are `"sine"`, `"square"`, `"sawtooth"`, `"triangle"`, `"organ"`, and `"noise"`. The organ waveform has two triangular lobes of different heights per cycle. Noise generates a fresh pseudorandom value per sample. Its sound is independent of the frequency setting.
+Audio uses six voices numbered 1–6. Each voice plays an oscillator or a loaded WAV sound. Available waveforms are `"sine"`, `"square"`, `"sawtooth"`, `"triangle"`, `"organ"`, `"noise"`, and `"phaser"`. The organ waveform has two triangular lobes of different heights per cycle. Noise generates a fresh pseudorandom value per sample. Its sound is independent of the frequency setting. Phaser averages two sine oscillators, with the second tuned about 0.78% lower.
 
 Each voice has its own 32-command queue. Sound effects, automatic voice selection, and master volume use a shared 32-command queue. The mixer dispatches commands in submission order across all queues. Each voice plays its queued tones and WAVs in order, without a gap or fade between them.
 

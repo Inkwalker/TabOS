@@ -17,7 +17,7 @@ inline constexpr unsigned sample_rate = 22050;
 inline constexpr double max_tone_duration = UINT32_MAX / static_cast<double>(sample_rate);
 
 enum class Action { PlayTone, Stop, SetFrequency, SetWaveform, SetVolume, PlayWav, PlaySfx };
-enum class Waveform { Sine, Square, Sawtooth, Triangle, Organ, Noise, Count };
+enum class Waveform { Sine, Square, Sawtooth, Triangle, Organ, Noise, Phaser, Count };
 
 struct Note {
     double hz;

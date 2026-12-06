@@ -7,6 +7,7 @@
 ---| "triangle"
 ---| "organ"
 ---| "noise"
+---| "phaser"
 
 ---An opaque loaded WAV sound. Memory is released by garbage collection.
 ---@class audio.Sound

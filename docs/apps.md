@@ -2,6 +2,8 @@
 
 A `.tap` bundle contains `app.lua` and an optional `lib/` directory. Copy it to the SD card and list its absolute path in `/sd/sys/shortcuts.ltab`, for example `{"/sd/apps/files.tap", "/sd/apps/my-app.tap"}`. The desktop fills columns top to bottom in list order and skips duplicates and unavailable bundles. It reloads shortcuts, manifests, and icons at boot and on return to the desktop.
 
+Hold empty space on the desktop to open **Customize Desktop**. Choose **Add Shortcut** and select an installed app from `/sd/apps`. Hold a desktop shortcut and tap **Remove Shortcut** to remove it from the list. The app stays installed, and any suspended session stays available in the taskbar.
+
 In recovery, enter the bundle path, for example `/sd/hello.tap`. Quote paths and arguments containing spaces. Launch arguments reach `app.lua` as strings in `...`.
 
 ## Launcher manifest
@@ -11,7 +13,8 @@ Set optional fields in the bundle's `manifest.ltab`.
 | Field | Behavior |
 | --- | --- |
 | `name` | Display name. Defaults to the directory name without `.tap`. |
-| `icon` | Bundle-relative PNG path using `/` and no `..` segments. Use an opaque 28 × 28 image. Smaller icons are centered and transparency is flattened against black. Missing, invalid, oversized, or unreadable icons fall back to the app's initial. |
+| `icon` | Bundle-relative PNG path using `/` and no `..` segments. The desktop and taskbar require an image of exactly 16 × 16 pixels. Transparency is flattened against black. Missing, invalid, unreadable, or incorrectly sized icons fall back to the app's initial. |
+| `icon_key` | Optional color to skip when drawing the icon on the desktop or taskbar. Use `rgb(255, 0, 255)` for magenta. Each channel must be an integer from 0 to 255. An omitted or invalid key leaves the icon opaque. |
 | `window` | `true` gives the app a 300 × 180 canvas and shows the system taskbar. Defaults to `false` (fullscreen). |
 | `file_extensions` | File types the app can open, for example `{".lua", ".txt"}`. The file path arrives as the first launch argument. |
 
@@ -41,7 +44,7 @@ if not queued then print(err) end
 
 The graphical shell accepts one request per app callback. Set `mode` to `"open"` or `"save"`. Optional fields are absolute `directory` and `root` paths and a suggested filename `name`. Queueing returns `true` or `nil, message`. Exit, suspension, or callback errors discard the request.
 
-The picker pauses app updates and calls back once with `path, nil` on selection, `nil, nil` on cancellation, or `nil, message` on failure. Escape, Home, and app switches cancel the picker. Home and app switches deliver cancellation before attempting suspension. The caller handles replacement confirmation and writes the file.
+The picker pauses app updates and calls back once with `path, nil` on selection, `nil, nil` on cancellation, or `nil, message` on failure. The taskbar and Home are disabled while the picker is open. Press Escape or use Cancel to close it before switching apps. The caller handles replacement confirmation and writes the file.
 
 The default provider is `picker.lua` in the configured `files_app` bundle. Open browses SD and Recovery by default. Save As selects destinations on SD. Code limits browsing to `/sd` for Open (**Ctrl+O**), Save As (**Ctrl+Alt+S**), and the first save of an untitled tab.
 
@@ -70,6 +73,7 @@ Relaunching reloads the app and reuses saved arguments unless new ones are suppl
 
 - Tap **Home** to suspend and return to the desktop. If suspension is rejected, the app stays active.
 - Tap a suspended taskbar icon to resume it, suspending the current app if needed. Tap `>` to cycle through overflow pages.
-- Hold a suspended taskbar icon to discard the session, or hold its desktop shortcut and confirm **Forget Session**.
+- Hold the running app's taskbar icon and confirm **Suspend App** to return to the desktop.
+- Hold a suspended taskbar icon and confirm **Forget Session** to discard it. The same confirmation is available from the desktop shortcut menu.
 
 Custom shells can request, check, read, or discard sessions with `runner:suspend()`, `runner:has_session(path)`, `runner:session(path)`, and `runner:forget(path)`. See [Bricks](../sd_files/demos/bricks.tap/app.lua) for a modular app example.

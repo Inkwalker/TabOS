@@ -3,7 +3,7 @@ local note_count = 32
 local tick = 183 / 22050 -- Seconds per PICO-8 sound editor tick.
 local waveforms = {
     [0] = "triangle", "sawtooth", "sawtooth", "square",
-    "square", "organ", "noise", "sine",
+    "square", "organ", "noise", "phaser",
 }
 
 local function hex(row, first, last)

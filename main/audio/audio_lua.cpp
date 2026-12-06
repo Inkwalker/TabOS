@@ -16,7 +16,7 @@ namespace tabos::audio {
 namespace {
 
 constexpr const char* sound_type = "audio.Sound";
-constexpr const char* const waveform_names[] = {"sine", "square", "sawtooth", "triangle", "organ", "noise", nullptr};
+constexpr const char* const waveform_names[] = {"sine", "square", "sawtooth", "triangle", "organ", "noise", "phaser", nullptr};
 static_assert(std::size(waveform_names) == static_cast<std::size_t>(Waveform::Count) + 1);
 
 std::size_t check_voice(lua_State* state)
@@ -142,7 +142,7 @@ const char* read_note(lua_State* state, int table, Note& note)
     }
     lua_pop(state, 1);
     if (!waveform_names[index]) {
-        return ".waveform must be sine, square, sawtooth, triangle, organ, or noise";
+        return ".waveform must be sine, square, sawtooth, triangle, organ, noise, or phaser";
     }
     note.waveform = static_cast<Waveform>(index);
 
