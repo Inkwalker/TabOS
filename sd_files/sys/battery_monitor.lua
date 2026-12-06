@@ -2,11 +2,12 @@ local monitor = {}
 local last_color
 local can_pulse
 local pulse_elapsed
-local pulse_period = 4
-local pulse_peak_green = 96
+local pulse_period = 10
+local pulse_duration = 0.4
 
 local colors = {
     normal = 0x00ff00,
+    pulse = 0x006000,
     low = 0xff0000,
     charging = 0xffbf00,
     off = 0x000000,
@@ -42,9 +43,7 @@ end
 function monitor.animate(dt, asleep)
     if asleep and can_pulse then
         pulse_elapsed = pulse_elapsed and (pulse_elapsed + dt) % pulse_period or 0
-        local wave = (1 - math.cos(2 * math.pi * pulse_elapsed / pulse_period)) / 2
-        local green = math.floor(wave * pulse_peak_green + 0.5)
-        set_color(green << 8)
+        set_color(pulse_elapsed < pulse_duration and colors.pulse or colors.off)
     elseif pulse_elapsed then
         pulse_elapsed = nil
         set_color(colors.normal)

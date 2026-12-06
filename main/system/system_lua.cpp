@@ -26,14 +26,8 @@ namespace {
 
 m5::I2C_Class keyboard_bus;
 m5::unit::UnitTab5Keyboard keyboard;
-bool keyboard_bus_open = false;
 bool keyboard_attached = false;
-
-bool enable_custom_rgb()
-{
-    // Reapply the mode in case the keyboard was connected or reset after boot.
-    return attached_keyboard() && keyboard.writeRgbMode(m5::unit::tab5_keyboard::RgbMode::Custom) && keyboard.writeRgb(0, 0, 0, 255);
-}
+bool keyboard_rgb_ready = false;
 
 uint8_t check_range(lua_State* state, int index, int min, int max, const char* message)
 {
@@ -48,14 +42,14 @@ int set_keyboard_led(lua_State* state)
     const auto red = check_range(state, 2, 0, 255, "expected red in 0..255");
     const auto green = check_range(state, 3, 0, 255, "expected green in 0..255");
     const auto blue = check_range(state, 4, 0, 255, "expected blue in 0..255");
-    lua_pushboolean(state, enable_custom_rgb() && keyboard.writeRgb(led - 1, red, green, blue));
+    lua_pushboolean(state, keyboard_rgb_ready && keyboard.writeRgb(led - 1, red, green, blue));
     return 1;
 }
 
 int set_keyboard_led_brightness(lua_State* state)
 {
     const auto percent = check_range(state, 1, 0, 100, "expected brightness in 0..100");
-    lua_pushboolean(state, enable_custom_rgb() && keyboard.writeBrightness(percent));
+    lua_pushboolean(state, keyboard_rgb_ready && keyboard.writeBrightness(percent));
     return 1;
 }
 
@@ -249,22 +243,20 @@ int push_system_table(lua_State* state)
 
 m5::unit::UnitTab5Keyboard* attached_keyboard()
 {
-    // The Tab5 keyboard is on Ext.Port1 (SDA GPIO0, SCL GPIO1).
-    if (!keyboard_bus_open) {
-        keyboard_bus_open = keyboard_bus.begin(I2C_NUM_0, 0, 1);
-    }
-    if (keyboard_bus_open && !keyboard_attached) {
-        auto config = keyboard.component_config();
-        config.clock = 100000;
-        keyboard.component_config(config);
-        keyboard_attached = keyboard.assign(keyboard_bus);
-    }
     return keyboard_attached ? &keyboard : nullptr;
 }
 
 bool init()
 {
-    return enable_custom_rgb();
+    // The Tab5 keyboard is on Ext.Port1 (SDA GPIO0, SCL GPIO1).
+    if (!keyboard_bus.begin(I2C_NUM_0, 0, 1)) return false;
+
+    auto config = keyboard.component_config();
+    config.clock = 100000;
+    keyboard.component_config(config);
+    keyboard_attached = keyboard.assign(keyboard_bus);
+    keyboard_rgb_ready = keyboard_attached && keyboard.writeRgbMode(m5::unit::tab5_keyboard::RgbMode::Custom);
+    return keyboard_rgb_ready && keyboard.writeRgb(0, 0, 0, 255);
 }
 
 lua_vm::Module lua_module()
