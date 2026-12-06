@@ -106,6 +106,7 @@ namespace {
 std::array<QueueHandle_t, queue_count> command_queues{};
 QueueSetHandle_t command_set = nullptr;
 SemaphoreHandle_t command_gate = nullptr;
+TaskHandle_t mixer_task = nullptr;
 std::atomic<bool> ready{false};
 
 bool receive_command(Command& command)
@@ -159,6 +160,9 @@ bool enqueue(Command command)
                 }
             }
         }
+    }
+    if (queued) {
+        xTaskNotify(mixer_task, 0, eNoAction);
     }
     xSemaphoreGive(command_gate);
     return queued;
@@ -254,6 +258,7 @@ void task(void* context)
     if (!started) {
         M5.Speaker.end();
     }
+    mixer_task = xTaskGetCurrentTaskHandle();
     ready.store(started);
     xTaskNotify(static_cast<TaskHandle_t>(context), started, eSetValueWithOverwrite);
     if (started) {
@@ -265,8 +270,15 @@ void task(void* context)
         // The speaker can hold two blocks at once. Render into a third block so
         // the next playRaw call can wait for a slot without overwriting PCM.
         std::array<std::array<int16_t, block_samples>, 3> buffers;
-        for (std::size_t block = 0;; block = (block + 1) % buffers.size()) {
+        for (std::size_t block = 0;;) {
             dispatch_commands(voices, master_volume);
+
+            if (std::all_of(voices.begin(), voices.end(), [](const Voice& voice) { return voice.idle(); })) {
+                publish_voice_state(voices);
+                // A notification stays pending even if a command arrives just before the wait.
+                xTaskNotifyWait(0, 0, nullptr, portMAX_DELAY);
+                continue;
+            }
 
             auto& buffer = buffers[block];
             for (auto& sample : buffer) {
@@ -288,6 +300,7 @@ void task(void* context)
                 M5.Speaker.end();
                 break;
             }
+            block = (block + 1) % buffers.size();
         }
     }
     vTaskDelete(nullptr);
