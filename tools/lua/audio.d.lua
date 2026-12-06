@@ -17,6 +17,7 @@
 ---@field waveform audio.Waveform
 ---@field volume number Linear oscillator gain (0–1), multiplied by the voice gain.
 ---@field duration number Positive duration in seconds.
+---@field loop_offset? integer Relative jump after this note finishes. Zero or nil advances to the next note.
 
 ---TabOS audio: six voices (1–6), each playing an oscillator or WAV sound.
 ---Playback and setter calls return whether the command was queued.
@@ -32,7 +33,7 @@ audio = {}
 ---@return boolean queued
 function audio.play_tone(voice, hz, waveform, volume, duration) end
 
----Queue a sequence of 1–32 notes as one request. The notes play in array order.
+---Queue a sequence of 1–32 notes as one request. Nonzero offsets must point to a note in the effect.
 ---With a voice, replace its waiting sounds and let its current note or WAV finish.
 ---With no voice, the mixer picks the first idle voice or drops the effect if all voices are busy.
 ---@param sound audio.SfxNote[] Consecutive notes starting at index 1. Copied on submission.
@@ -41,10 +42,11 @@ function audio.play_tone(voice, hz, waveform, volume, duration) end
 ---@return string? error Validation or queue error when queued is false.
 function audio.sfx(sound, voice) end
 
----Cancel current and queued playback for a voice, or all voices when omitted or nil.
----@param voice? integer Voice number (1–6); nil stops all voices.
+---Cancel current and queued playback, or disable jumps and let playback finish.
+---@param voice? integer Voice number (1–6), or nil for all voices.
+---@param finish_playback? boolean True disables jumps in active and queued effects and lets playback finish. Defaults to false.
 ---@return boolean queued
-function audio.stop(voice) end
+function audio.stop(voice, finish_playback) end
 
 ---Check whether a voice has finished playback and release and has no queued sounds.
 ---@param voice? integer Voice number (1–6), or nil to check whether any voice is idle.

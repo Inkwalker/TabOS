@@ -118,7 +118,7 @@ double note_number(lua_State* state, int table, const char* field)
     return value;
 }
 
-const char* read_note(lua_State* state, int table, Note& note)
+const char* read_note(lua_State* state, int table, Note& note, lua_Integer index, lua_Integer count)
 {
     note.hz = note_number(state, table, "hz");
     if (!(note.hz > 0 && note.hz < sample_rate / 2)) {
@@ -136,20 +136,32 @@ const char* read_note(lua_State* state, int table, Note& note)
     lua_pushliteral(state, "waveform");
     lua_rawget(state, table);
     const auto waveform = raw_string(state, -1);
-    std::size_t index = 0;
-    while (waveform_names[index] && waveform != waveform_names[index]) {
-        ++index;
+    std::size_t waveform_index = 0;
+    while (waveform_names[waveform_index] && waveform != waveform_names[waveform_index]) {
+        ++waveform_index;
     }
     lua_pop(state, 1);
-    if (!waveform_names[index]) {
+    if (!waveform_names[waveform_index]) {
         return ".waveform must be sine, square, sawtooth, triangle, organ, noise, or phaser";
     }
-    note.waveform = static_cast<Waveform>(index);
+    note.waveform = static_cast<Waveform>(waveform_index);
+
+    lua_pushliteral(state, "loop_offset");
+    const auto offset_type = lua_rawget(state, table);
+    int is_integer;
+    const auto offset = lua_tointegerx(state, -1, &is_integer);
+    lua_pop(state, 1);
+    if (offset_type != LUA_TNIL) {
+        if (offset_type != LUA_TNUMBER || !is_integer || offset < 1 - index || offset > count - index) {
+            return ".loop_offset must be an integer pointing to a note in the effect, or zero";
+        }
+        note.loop_offset = static_cast<int>(offset);
+    }
 
     lua_pushnil(state);
     while (lua_next(state, table) != 0) {
         const auto key = raw_string(state, -2);
-        if (key != "hz" && key != "waveform" && key != "volume" && key != "duration") {
+        if (key != "hz" && key != "waveform" && key != "volume" && key != "duration" && key != "loop_offset") {
             lua_pop(state, 2);
             return " contains an unknown field";
         }
@@ -205,7 +217,7 @@ int sfx(lua_State* state)
         if (lua_rawgeti(state, 1, i) != LUA_TTABLE) {
             return sfx_error(state, " must be a note table", static_cast<int>(i));
         }
-        if (const auto* error = read_note(state, lua_gettop(state), notes[i - 1])) {
+        if (const auto* error = read_note(state, lua_gettop(state), notes[i - 1], i, last)) {
             return sfx_error(state, error, static_cast<int>(i));
         }
         lua_pop(state, 1);
@@ -217,13 +229,20 @@ int sfx(lua_State* state)
     return 1;
 }
 
+int stop(lua_State* state)
+{
+    const auto voice = lua_isnoneornil(state, 1) ? all_voices : check_voice(state);
+    if (!lua_isnoneornil(state, 2)) {
+        luaL_checktype(state, 2, LUA_TBOOLEAN);
+    }
+    lua_pushboolean(state, post(Action::Stop, voice, 0, Waveform::Sine, lua_toboolean(state, 2)));
+    return 1;
+}
+
 template <Action action>
 int command(lua_State* state)
 {
-    std::size_t voice = all_voices;
-    if (action != Action::Stop || !lua_isnoneornil(state, 1)) {
-        voice = check_voice(state);
-    }
+    const auto voice = check_voice(state);
 
     double value = 0;
     if constexpr (action == Action::SetVolume) {
@@ -269,7 +288,7 @@ int push_audio_table(lua_State* state)
         {"play_wav", play_wav},
         {"play_tone", play_tone},
         {"sfx", sfx},
-        {"stop", command<Action::Stop>},
+        {"stop", stop},
         {"idle", idle},
         {"set_frequency", command<Action::SetFrequency>},
         {"set_waveform", command<Action::SetWaveform>},

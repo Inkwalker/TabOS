@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -27,6 +28,8 @@ struct Command {
     Command* notes = nullptr; // The queue owns this array until the effect starts.
     unsigned note_count = 0;
     unsigned generation = 0;
+    int8_t loop_offset = 0;
+    bool finish_playback = false;
 };
 
 unsigned playback_slots(const Command& command);
@@ -44,8 +47,12 @@ struct Voice {
         return remaining == 0 && !effect && queued_count == 0 && envelope == 0;
     }
 
-    void stop()
+    void stop(bool finish_playback = false)
     {
+        if (finish_playback) {
+            effect_jumps_enabled = false;
+            return;
+        }
         remaining = 0;
         sound.reset();
         clear_queue();
@@ -56,6 +63,7 @@ struct Voice {
         switch (command.action) {
         case Action::PlaySfx:
             clear_queue();
+            effect_jumps_enabled = true;
             [[fallthrough]];
         case Action::PlayTone:
         case Action::PlayWav:
@@ -67,7 +75,7 @@ struct Voice {
             }
             break;
         case Action::Stop:
-            stop();
+            stop(command.finish_playback);
             break;
         case Action::SetFrequency:
             if (remaining != 0 && !sound) {
@@ -90,8 +98,9 @@ struct Voice {
     {
         if (remaining == 0) {
             if (effect) {
-                start_next_note();
-            } else if (queued_count != 0) {
+                advance_effect();
+            }
+            if (remaining == 0 && queued_count != 0) {
                 start(pop());
             }
         }
@@ -143,9 +152,12 @@ private:
     int output_gain = gain_max;
     SoundRef sound;
     std::unique_ptr<Command[]> effect;
-    unsigned next_note = 0;
-    unsigned note_count = 0;
+    static_assert(max_sfx_notes <= 32);
+    uint32_t started_notes = 0;
+    int current_note = 0;
+    int note_count = 0;
     unsigned effect_generation = 0;
+    bool effect_jumps_enabled = true;
     Waveform active_waveform = Waveform::Sine;
     bool last_was_tone = false;
     bool releasing = false;
@@ -183,15 +195,21 @@ private:
 
     void clear_queue()
     {
-        if (effect) {
-            const auto voice = effect[next_note].voice;
-            if (voice < voice_count) {
-                release_playback_slots(voice, effect_generation, note_count - next_note);
-            }
-            effect.reset();
-        }
+        clear_effect();
         while (queued_count != 0) {
             discard(pop());
+        }
+    }
+
+    void clear_effect()
+    {
+        if (effect) {
+            const auto voice = effect[0].voice;
+            const auto unstarted = note_count - std::popcount(started_notes);
+            if (voice < voice_count && unstarted != 0) {
+                release_playback_slots(voice, effect_generation, unstarted);
+            }
+            effect.reset();
         }
     }
 
@@ -201,26 +219,47 @@ private:
             effect.reset(command.notes);
             note_count = command.note_count;
             effect_generation = command.generation;
-            next_note = 0;
-            start_next_note();
+            started_notes = 0;
+            start_effect_note(0);
         } else {
-            start_sound(command, command.generation);
+            if (playback_slots(command)) {
+                release_playback_slots(command.voice, command.generation, 1);
+            }
+            start_sound(command);
         }
     }
 
-    void start_next_note()
+    void advance_effect()
     {
-        start_sound(effect[next_note++], effect_generation);
+        const auto offset = effect[current_note].loop_offset;
+        const auto next_note = current_note + (effect_jumps_enabled && offset != 0 ? offset : 1);
         if (next_note == note_count) {
-            effect.reset();
+            clear_effect();
+        } else {
+            start_effect_note(next_note);
         }
     }
 
-    void start_sound(const Command& command, unsigned generation)
+    void start_effect_note(int index)
     {
-        if (playback_slots(command)) {
-            release_playback_slots(command.voice, generation, 1);
+        current_note = index;
+        const auto& command = effect[index];
+        const auto bit = uint32_t{1} << index;
+        // A jump can revisit a note whose slot has already been released.
+        if ((started_notes & bit) == 0) {
+            started_notes |= bit;
+            if (command.voice < voice_count) {
+                release_playback_slots(command.voice, effect_generation, 1);
+            }
         }
+        start_sound(command);
+        if (index + 1 == note_count && (!effect_jumps_enabled || command.loop_offset == 0)) {
+            clear_effect();
+        }
+    }
+
+    void start_sound(const Command& command)
+    {
         if (envelope == 0 || !last_was_tone) {
             instrument().reset_phase();
         }

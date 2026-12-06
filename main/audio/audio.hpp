@@ -24,6 +24,7 @@ struct Note {
     Waveform waveform;
     double volume;
     double duration;
+    int loop_offset = 0; // A nonzero offset jumps relative to this note after it plays.
 };
 
 // Initialize once after M5.begin() and before starting Lua.
@@ -31,7 +32,9 @@ bool init();
 
 // Voice is zero-based. all_voices stops every voice or sets the master volume.
 // The value is Hz for SetFrequency, or a linear gain (0..1) for SetVolume.
-bool post(Action action, std::size_t voice, double value = 0, Waveform waveform = Waveform::Sine);
+// For Stop, finish_playback disables jumps in active and queued effects so playback can finish.
+bool post(Action action, std::size_t voice, double value = 0, Waveform waveform = Waveform::Sine,
+          bool finish_playback = false);
 // all_voices checks whether any voice is idle. Returns false if audio is unavailable.
 bool is_idle(std::size_t voice);
 // Duration is in seconds. Volume is the oscillator gain (0..1), scaled by voice gain.

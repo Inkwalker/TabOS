@@ -1,6 +1,7 @@
 local channel_count = 4
 local note_count = 32
-local tick = 183 / 22050 -- Seconds per PICO-8 sound editor tick.
+local sample_rate = 22050
+local frames_per_tick = 183
 local waveforms = {
     [0] = "triangle", "sawtooth", "sawtooth", "square",
     "square", "organ", "noise", "phaser",
@@ -37,13 +38,16 @@ end
 local function read_notes(row, instruments, offset, length, gain)
     if not is_note_row(row) then return end
 
-    local duration = math.max(1, hex(row, 3, 4)) * tick
+    local frames = math.max(1, hex(row, 3, 4)) * frames_per_tick
+    local duration = frames / sample_rate
     local loop_start, loop_end = hex(row, 5, 6), hex(row, 7, 8)
+    local looping = length == 0 and offset <= loop_start and loop_start < loop_end and loop_end <= note_count
     local last = note_count
-    -- A start marker on its own sets the length. Loop ranges play through once.
+    -- A start marker on its own sets the length.
     if loop_end == 0 and loop_start > 0 then last = math.min(last, loop_start) end
-    -- Skip trailing padding while preserving rests within the sequence.
-    while last > offset and hex(row, 7 + last * 5, 7 + last * 5) == 0 do
+    -- Preserve rests through the end of the loop, then trim trailing padding.
+    local minimum = looping and loop_end or offset
+    while last > minimum and hex(row, 7 + last * 5, 7 + last * 5) == 0 do
         last = last - 1
     end
     if length > 0 then last = math.min(last, offset + math.min(length, note_count)) end
@@ -59,6 +63,21 @@ local function read_notes(row, instruments, offset, length, gain)
             volume = (hex(row, position + 3, position + 3) & 7) / 7 * gain,
             duration = duration,
         }
+    end
+    if looping then
+        local loop_note = loop_end - offset
+        local note = notes[loop_note]
+        if loop_end - loop_start > 1 then
+            note.loop_offset = loop_start - loop_end + 1
+        elseif #notes < note_count then
+            -- Split a one-note loop into two tones so the second can jump back.
+            local first_frames = frames // 2
+            note.duration = first_frames / sample_rate
+            table.insert(notes, loop_note + 1, {
+                hz = note.hz, waveform = note.waveform, volume = note.volume,
+                duration = (frames - first_frames) / sample_rate, loop_offset = -1,
+            })
+        end
     end
     return notes
 end
@@ -84,7 +103,11 @@ return function(rows, volume)
             end
             return
         end
-        -- Releasing a loop (id -2) has no effect on one-shot playback.
+        if id == -2 then
+            local voice = channel >= 0 and channel + 1 or nil
+            audio.stop(voice, true)
+            return
+        end
         if id < 0 or id > 63 then return end
         if channel == -2 then
             for voice = 1, channel_count do

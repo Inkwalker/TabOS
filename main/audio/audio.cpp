@@ -49,6 +49,7 @@ Command tone_command(std::size_t voice, const Note& note)
     Command command{Action::PlayTone, voice, note.hz, note.waveform};
     command.tone_samples = static_cast<uint32_t>(std::max(1.0, std::round(note.duration * sample_rate)));
     command.tone_volume = std::lround(note.volume * gain_max);
+    command.loop_offset = note.loop_offset;
     return command;
 }
 
@@ -122,7 +123,8 @@ void drain_commands()
 
 bool enqueue(Command command)
 {
-    const bool stop_all = command.action == Action::Stop && command.voice == all_voices;
+    const bool stop_all = command.action == Action::Stop && command.voice == all_voices &&
+                          !command.finish_playback;
     if (!command_gate || xSemaphoreTake(command_gate, stop_all ? portMAX_DELAY : 0) != pdTRUE) {
         return false;
     }
@@ -214,7 +216,7 @@ void dispatch_commands(std::array<Voice, voice_count>& voices, int& master_volum
                 master_volume = std::lround(command.value * gain_max);
             } else {
                 for (auto& voice : voices) {
-                    voice.stop();
+                    voice.stop(command.finish_playback);
                 }
             }
         }
@@ -343,7 +345,7 @@ bool init()
     return false;
 }
 
-bool post(Action action, std::size_t voice, double value, Waveform waveform)
+bool post(Action action, std::size_t voice, double value, Waveform waveform, bool finish_playback)
 {
     const bool whole_mix = voice == all_voices && (action == Action::Stop || action == Action::SetVolume);
     if ((!whole_mix && voice >= voice_count) ||
@@ -353,7 +355,8 @@ bool post(Action action, std::size_t voice, double value, Waveform waveform)
         action == Action::PlayWav || action == Action::PlayTone || action == Action::PlaySfx) {
         return false;
     }
-    const Command command{action, voice, value, waveform};
+    Command command{action, voice, value, waveform};
+    command.finish_playback = finish_playback;
     return enqueue(command);
 }
 
@@ -388,6 +391,13 @@ const char* play_sfx(std::size_t voice, std::span<const Note> notes)
     if (voice > all_voices || notes.empty() || notes.size() > max_sfx_notes ||
         !std::all_of(notes.begin(), notes.end(), valid_note)) {
         return "invalid sound effect";
+    }
+    const auto count = static_cast<int>(notes.size());
+    for (int i = 0; i < count; ++i) {
+        const auto offset = notes[i].loop_offset;
+        if (offset < -i || offset >= count - i) {
+            return "sound effect loop_offset must point to a note in the effect";
+        }
     }
 
     std::unique_ptr<Command[]> commands(new (std::nothrow) Command[notes.size()]);
