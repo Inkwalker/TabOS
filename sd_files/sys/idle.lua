@@ -34,18 +34,19 @@ function Idle.new(raw_input, input, config)
     end
 
     -- Called after polling hardware and before dispatching input to the UI.
+    -- Returns whether input woke the system and whether it is still asleep.
     function idle.update(dt, app_active)
         if app_active then
             elapsed = 0
             restore()
-            return false
+            return false, false
         end
         if has_input() then
             elapsed = 0
             local waking = state == "asleep"
             restore()
             if waking then input.reset() end
-            return waking
+            return waking, false
         end
 
         elapsed = elapsed + dt
@@ -58,7 +59,7 @@ function Idle.new(raw_input, input, config)
             sys.set_brightness(dim_brightness)
             state = "dimmed"
         end
-        return false
+        return false, state == "asleep"
     end
 
     return idle

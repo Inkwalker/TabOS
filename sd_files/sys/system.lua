@@ -391,13 +391,7 @@ local function update_app_dialog(dialog, dt)
     end
 end
 
-local function update_system(dt)
-    input.update()
-    if idle.update(dt, runner:active()) and launcher_touch then
-        launcher_touch:reset(true)
-    end
-    status_elapsed = status_elapsed + dt
-    local dirty = status_elapsed >= 0.5 and refresh_status()
+local function update_system(dt, dirty)
     if pending_open and not runner:active() then
         process_open()
         if not runner:active() then restore_shell() end
@@ -506,11 +500,20 @@ end
 
 -- Keep presentation in the OS, after app drawing and any shell overlays.
 function update(dt)
+    input.update()
+    local waking, asleep = idle.update(dt, runner:active())
+    if waking and launcher_touch then launcher_touch:reset(true) end
+
+    status_elapsed = status_elapsed + dt
+    local status_changed = status_elapsed >= 0.5 and refresh_status()
+    if asleep or waking then battery_monitor.animate(dt, asleep) end
+    if asleep then return end
+
     if app_frame then
         gfx.target(300, 180)
         gfx.spr(app_frame, 0, 0)
     end
-    update_system(dt)
+    update_system(dt, waking or status_changed)
     if runner:active() then
         if app_frame then
             gfx.flip(app_frame)
