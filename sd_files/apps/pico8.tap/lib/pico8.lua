@@ -37,8 +37,6 @@ local function foreach(list, callback)
     end
 end
 
-local function noop() end
-
 local function all(list)
     local index, previous = 1, nil
     return function()
@@ -48,7 +46,7 @@ local function all(list)
     end
 end
 
-local function new(atlas, map_data, flags, pixels, button, pressed, left, top, sfx)
+local function new(atlas, map_data, flags, pixels, button, pressed, left, top, sfx, music)
     local font_data = assert(fs.read_table(os.path("font.ltab")))
     local font = assert(gfx.create_font(font_data))
     local line_height, advances = font_data.line_height, {}
@@ -68,7 +66,7 @@ local function new(atlas, map_data, flags, pixels, button, pressed, left, top, s
             if type(limit) == "table" then return #limit > 0 and limit[math.random(#limit)] or nil end
             return math.random() * (limit or 1)
         end,
-        music = noop, sfx = sfx,
+        music = music, sfx = sfx,
     }
     api._G = api
     local colors, indices = {}, {}

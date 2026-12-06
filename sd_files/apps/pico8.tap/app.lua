@@ -2,11 +2,12 @@ local launch_path = ...
 local read_cartridge = require("cartridge")
 local translate = require("syntax")
 local make_pico8 = require("pico8")
-local make_sfx = require("sfx")
+local make_audio = require("sfx")
 
 local viewport = 128
 local top, left, width, height
 local atlas, cart, cart_path, next_path, message
+local update_audio
 local frame_time = 0
 local stats_elapsed = 0
 local fps_label, cpu0_label, cpu1_label = "FPS --", "CPU0 --", "CPU1 --"
@@ -152,11 +153,11 @@ local function draw_controls()
 end
 
 local function start_cartridge(path)
-    local source, map, flags, pixels, sound_rows = read_cartridge(path)
+    local source, map, flags, pixels, sound_rows, music_rows = read_cartridge(path)
     atlas = assert(gfx.create_sprite(viewport, viewport))
-    local sfx = make_sfx(sound_rows, function() return master_volume / 100 end)
+    local sfx, music, advance_audio = make_audio(sound_rows, function() return master_volume / 100 end, music_rows)
     local env, fill_atlas = make_pico8(atlas, map, flags, pixels, button,
-        function(index) return pressed[index] == true end, left, top, sfx)
+        function(index) return pressed[index] == true end, left, top, sfx, music)
     local name = "@" .. path
     local chunk = assert(load(translate(source), name, "t", env))
     fill_atlas()
@@ -172,7 +173,7 @@ local function start_cartridge(path)
     pcall(sys.cpu_load) -- Prime the utilization counters before the first sample.
     draw_controls()
     frame_time = 0
-    cart, cart_path = env, path
+    cart, cart_path, update_audio = env, path, advance_audio
 end
 
 local function open_cartridge(path)
@@ -327,6 +328,7 @@ function update(dt)
     end
     update_volume(touches)
     if not cart then update_launcher(touches); return end
+    update_audio(dt)
     sample_stats(dt)
     step(dt)
 end
