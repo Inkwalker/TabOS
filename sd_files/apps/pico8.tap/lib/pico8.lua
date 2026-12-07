@@ -7,7 +7,7 @@ local palette_rgb = {
     0x29adff, 0x83769c, 0xff77a8, 0xffccaa,
 }
 
--- font.ltab stores the P8SCII symbols at U+00C0–U+00D9.
+-- pico.font stores the P8SCII symbols at U+00C0–U+00D9.
 local symbol_glyphs = {
     ["█"] = "À", ["▒"] = "Á", ["🐱"] = "Â", ["⬇"] = "Ã", ["░"] = "Ä", ["✽"] = "Å",
     ["●"] = "Æ", ["♥"] = "Ç", ["☉"] = "È", ["웃"] = "É", ["⌂"] = "Ê", ["⬅"] = "Ë",
@@ -47,7 +47,7 @@ local function all(list)
 end
 
 local function new(atlas, map_data, flags, pixels, button, pressed, left, top, sfx, music)
-    local font_data = assert(fs.read_table(os.path("font.ltab")))
+    local font_data = assert(fs.read_table(os.path("pico.font")))
     local font = assert(gfx.create_font(font_data))
     local line_height, advances = font_data.line_height, {}
     for character, glyph in pairs(font_data.glyphs) do advances[character] = glyph.advance end

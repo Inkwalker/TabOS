@@ -2,6 +2,8 @@ local launch_path = ...
 local Bitmap = require("bitmap")
 
 local width, height = gfx.width, gfx.height
+local font_extension = ".font"
+local untitled_name = "Untitled" .. font_extension
 local colors = {
     background = gfx.rgb(15, 21, 32),
     panel = gfx.rgb(24, 34, 49),
@@ -35,6 +37,16 @@ end
 
 local function filename(file)
     return file and file:match("[^/]+$")
+end
+
+local function has_font_extension(name)
+    return name:sub(-#font_extension):lower() == font_extension
+end
+
+local function font_filename(name)
+    if has_font_extension(name) then return name end
+    local stem = name:match("^(.+)%.[^.]+$") or name
+    return stem .. font_extension
 end
 
 local function report(text, color)
@@ -84,7 +96,7 @@ end
 
 local function replace_document(action)
     if dirty then
-        confirm("Discard unsaved edits?", filename(path) or "Untitled.ltab", "Discard", action)
+        confirm("Discard unsaved edits?", filename(path) or untitled_name, "Discard", action)
     else
         action()
     end
@@ -107,7 +119,7 @@ local function picker(mode, on_selected)
     if not os.file_dialog then report("File picker unavailable"); return end
     local options = {mode = mode, directory = path and path:match("^(.+)/[^/]+$") or "/sd"}
     if mode == "save" then
-        options.root, options.name = "/sd", filename(path) or "Untitled.ltab"
+        options.root, options.name = "/sd", path and font_filename(filename(path)) or untitled_name
     end
     local queued, err = os.file_dialog(options, function(file, failure)
         if file then on_selected(file)
@@ -140,6 +152,8 @@ end
 
 local function save_as()
     picker("save", function(file)
+        local name = filename(file)
+        file = file:sub(1, #file - #name) .. font_filename(name)
         local existing, err, code = fs.stat(file)
         if existing and existing.type == "file" then
             confirm("Replace existing file?", filename(file), "Replace", function() write_font(file, existing) end)
@@ -152,7 +166,7 @@ local function save_as()
 end
 
 local function save()
-    if path and path:sub(1, 4) == "/sd/" and source then
+    if path and path:sub(1, 4) == "/sd/" and source and has_font_extension(path) then
         write_font(path, source)
     else
         save_as()
@@ -412,7 +426,7 @@ local function draw_editor()
     end
 
     gfx.rectfill(0, height - 14, width, 14, colors.panel)
-    local status = (dirty and "* " or "") .. (filename(path) or "Untitled.ltab")
+    local status = (dirty and "* " or "") .. (filename(path) or untitled_name)
     local line = message or status .. " | " .. selected .. "/" .. #keys
     gfx.clip(5, height - 12, width - 10, 10)
     text_at(5, height - 11, line, message and message_color or colors.muted)

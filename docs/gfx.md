@@ -59,11 +59,11 @@ In `ttri`, UVs are finite numbers in sprite pixels measured from the top-left co
 
 Sprites are released by garbage collection, VM shutdown, `sprite:close()`, or a Lua `<close>` local. Using a closed sprite raises an error, except for repeated `close()` calls.
 
-Save a font as a data-only `.ltab` file and pass the result of `fs.read_table()` to `gfx.create_font()`. Use one UTF-8 character in the Basic Multilingual Plane as each glyph key. Characters can be listed in any order, with gaps between code points.
+Save a font as a data-only `.font` file and pass the result of `fs.read_table()` to `gfx.create_font()`. Use one UTF-8 character in the Basic Multilingual Plane as each glyph key. Characters can be listed in any order, with gaps between code points.
 
 `line_height` is the newline advance in pixels (1–255). Each glyph has an `advance` from 0 to 255 and a `rows` array with at most 255 entries, ordered top to bottom. Set `width` to 1–31 for a visible glyph. Each row is a nonnegative integer, in decimal or hex, whose low `width` bits represent that row. Within those bits, the highest bit is the leftmost pixel. The width preserves leading zero pixels. A space can use `rows = {}` and omit `width`.
 
-`x_offset` and `y_offset` place the bitmap relative to the cursor's x position and the baseline. Both are integers from −128 to 127. `x_offset` defaults to zero and `y_offset` defaults to minus the row count. For example, save this as `tiny.ltab`.
+`x_offset` and `y_offset` place the bitmap relative to the cursor's x position and the baseline. Both are integers from −128 to 127. `x_offset` defaults to zero and `y_offset` defaults to minus the row count. For example, save this as `tiny.font`.
 
 ```lua
 {
@@ -77,7 +77,7 @@ Save a font as a data-only `.ltab` file and pass the result of `fs.read_table()`
 ```
 
 ```lua
-local data = assert(fs.read_table("/sd/tiny.ltab"))
+local data = assert(fs.read_table("/sd/tiny.font"))
 local font = assert(gfx.create_font(data))
 gfx.set_font(font)
 gfx.print(10, 10, "A Ą")
