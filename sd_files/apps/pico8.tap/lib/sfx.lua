@@ -2,6 +2,7 @@ local channel_count = 4
 local note_count = 32
 local sample_rate = 22050
 local frames_per_tick = 183
+local note_gain = 0.75
 local waveforms = {
     [0] = "triangle", "sawtooth", "sawtooth", "square",
     "square", "organ", "noise", "phaser",
@@ -50,7 +51,7 @@ local function read_sound(row, id)
     }
 end
 
-local function read_notes(sound, instruments, offset, length, gain, pattern_frames)
+local function read_notes(sound, instruments, offset, length, pattern_frames)
     local row, frames = sound.row, sound.frames
     local duration = frames / sample_rate
     local loop_start, loop_end = sound.loop_start, sound.loop_end
@@ -73,7 +74,7 @@ local function read_notes(sound, instruments, offset, length, gain, pattern_fram
         notes[#notes + 1] = {
             hz = 440 * 2 ^ ((pitch - 33) / 12),
             waveform = waveforms[instrument] or instruments[instrument],
-            volume = (hex(row, position + 3, position + 3) & 7) / 7 * gain,
+            volume = (hex(row, position + 3, position + 3) & 7) / 7 * note_gain,
             duration = duration,
         }
     end
@@ -124,7 +125,7 @@ local function read_patterns(rows, sounds)
     return patterns
 end
 
-return function(rows, volume, music_rows)
+return function(rows, music_rows)
     local instruments = custom_waveforms(rows)
     local sounds = {}
     for index, row in ipairs(rows) do sounds[index] = read_sound(row, index - 1) end
@@ -148,7 +149,7 @@ return function(rows, volume, music_rows)
                 if not track or (playing[voice] and not audio.idle(voice)) then
                     pending[voice] = nil
                 else
-                    local notes = read_notes(track, instruments, 0, 0, volume(), pattern.frames)
+                    local notes = read_notes(track, instruments, 0, 0, pattern.frames)
                     if audio.sfx(notes, voice) then
                         playing[voice], music_playing[voice], pending[voice] = nil, track.id, nil
                     end
@@ -216,7 +217,7 @@ return function(rows, volume, music_rows)
         if not offset or offset < 0 or offset >= note_count or not length or length < 0 then return end
         local sound = sounds[id + 1]
         if not sound then return end
-        local notes = read_notes(sound, instruments, offset, length, volume())
+        local notes = read_notes(sound, instruments, offset, length)
         if #notes == 0 then return end
 
         local voice = channel + 1

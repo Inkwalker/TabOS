@@ -108,7 +108,7 @@ end
 runner = require("app_runner").new(raw_input, show_error)
 
 function shell.run_app(path, args)
-    runner:launch(path, args)
+    runner:launch(path, args, {input = raw_input})
     input.reset()
 end
 
@@ -373,7 +373,11 @@ end
 local function update_system(dt)
     input.update()
     if runner:active() then
-        runner:update(dt)
+        if raw_input.key("ctrl") and raw_input.keyp("escape", false) then
+            runner:finish("forced")
+        else
+            runner:update(dt)
+        end
         if runner:active() then return end
         input.reset()
         caret_elapsed = 0

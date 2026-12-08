@@ -8,4 +8,5 @@
     sleep_after_seconds = 180,
     brightness = 128,
     dim_brightness = 32,
+    master_volume = 1.0,
 }

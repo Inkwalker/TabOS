@@ -48,9 +48,11 @@ function Runner:finish(reason)
         if not ok then self.report(err) end
     end
     audio.stop() -- Includes queued playback; the native stop-all cannot lose to a full queue.
-    self.input.txt()
+    local input = app.input or self.input
+    input.txt()
     cleanup = nil
     app.env, app.input, app.args, app.file_dialog = nil, nil, nil, nil
+    if self.services and self.services.on_finish then self.services.on_finish(reason) end
     collectgarbage("collect")
 end
 
@@ -130,8 +132,9 @@ function Runner:complete_file_dialog(callback, path, err)
     end
 end
 
-function Runner:launch(path, args)
+function Runner:launch(path, args, env)
     assert(not self.app, "an app is already running")
+    assert(env == nil or type(env) == "table", "expected an app environment table")
     path = paths.resolve_path(path, "/")
     local key = session_key(path)
     local saved = self.sessions[key]
@@ -142,27 +145,31 @@ function Runner:launch(path, args)
     local app = {path = path, args = args}
     self.app = app
     local ok, err = pcall(function()
-        app.input = Gate.new(self.input)
+        env = env or {}
+        if getmetatable(env) == nil then setmetatable(env, {__index = _ENV}) end
+        app.input = Gate.new(rawget(env, "input") or self.input)
         ---@diagnostic disable-next-line: duplicate-set-field
         app.input.update = function() end -- Hardware is polled once by the shell.
-        local env = setmetatable({input = app.input, os = {
-            exit = function() app.exit_requested = true end,
-            suspend = function() app.suspend_requested = true end,
-            path = function(relative_path)
-                assert(type(relative_path) == "string", "expected a path string")
-                return paths.resolve_path(relative_path, path)
-            end,
-        }}, {__index = _ENV})
+        env.input = app.input
+        local app_os = {}
+        for key, value in pairs(rawget(env, "os") or {}) do app_os[key] = value end
+        env.os = app_os
+        app_os.exit = function() app.exit_requested = true end
+        app_os.suspend = function() app.suspend_requested = true end
+        app_os.path = function(relative_path)
+            assert(type(relative_path) == "string", "expected a path string")
+            return paths.resolve_path(relative_path, path)
+        end
         if self.services then
-            env.os.open = function(path, mode)
+            app_os.open = function(path, mode)
                 if not app.open_requested then
                     app.open_requested = {path = path, mode = mode}
                     app.suspend_requested = true
                 end
             end
-            env.os.refresh_app_registry = self.services.refresh
+            app_os.refresh_app_registry = self.services.refresh
             if self.services.file_dialog then
-                env.os.file_dialog = function(options, callback)
+                app_os.file_dialog = function(options, callback)
                     if self.app ~= app then return nil, "App is no longer active" end
                     return request_file_dialog(app, options, callback)
                 end
@@ -198,11 +205,6 @@ end
 function Runner:update(dt)
     local app = self.app
     if not app then return end
-    -- Reserved system chord uses raw input, even when app input is gated.
-    if self.input.key("ctrl") and self.input.keyp("escape", false) then
-        self:finish("forced")
-        return
-    end
     app.input.refresh()
     local callback = rawget(app.env, "update")
     -- A rejected suspension can leave even an app without update active for retry.

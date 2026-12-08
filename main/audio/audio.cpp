@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <memory>
 #include <new>
+#include <optional>
 
 #include "M5Unified.h"
 #include "esp_log.h"
@@ -115,26 +116,36 @@ bool receive_command(Command& command)
     return queue && xQueueReceive(queue, &command, 0) == pdPASS;
 }
 
-void drain_commands()
+std::optional<Command> drain_commands()
 {
+    std::optional<Command> master_volume;
     Command pending;
     while (receive_command(pending)) {
+        if (pending.voice == all_voices && pending.action == Action::SetVolume) {
+            master_volume = pending;
+        }
         discard(pending);
     }
+    return master_volume;
 }
 
 bool enqueue(Command command)
 {
     const bool stop_all = command.action == Action::Stop && command.voice == all_voices &&
                           !command.finish_playback;
-    if (!command_gate || xSemaphoreTake(command_gate, stop_all ? portMAX_DELAY : 0) != pdTRUE) {
+    const bool set_master_volume = command.action == Action::SetVolume && command.voice == all_voices;
+    // The shell sets the master volume immediately after stopping all playback.
+    if (!command_gate || xSemaphoreTake(command_gate, (stop_all || set_master_volume) ? portMAX_DELAY : 0) != pdTRUE) {
         return false;
     }
     if (stop_all && ready.load()) {
         // A lifecycle boundary must discard old queued playback and must not
         // lose its stop command to a full queue. The gate also excludes the
         // mixer while we consume the queue set's notifications and commands.
-        drain_commands();
+        // Keep the latest gain so stop-all cannot undo a pending volume change.
+        if (const auto volume = drain_commands()) {
+            xQueueSend(command_queues[all_voices], &*volume, 0);
+        }
     }
     bool queued = false;
     if (ready.load()) {

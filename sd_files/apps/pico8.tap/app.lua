@@ -28,10 +28,6 @@ local exit_width, exit_height = 84, 20
 local launcher_exit_y, launcher_exit_height = 146, 24
 local colors
 local open_x, open_y, open_width, open_height = 88, 128, 144, 26
-local volume_y, volume_width, volume_button_size, volume_step = 8, 60, 18, 5
-local volume_x, volume_plus_x
-local settings_path = os.path("config.ltab")
-local settings, master_volume, volume_save_failed
 
 local function contains(x, y, left_edge, top_edge, width, height)
     return x >= left_edge and y >= top_edge and x < left_edge + width and y < top_edge + height
@@ -93,42 +89,6 @@ local function centered(text, x, y, width, color)
     gfx.print(x + (width - #text * 6) // 2, y, text, color)
 end
 
-local function update_volume(touches)
-    local down = input.keyp("-", false)
-    local up = input.keyp("+", false)
-    local active_touches = {}
-    for _, touch in ipairs(touches) do
-        active_touches[touch.id] = true
-        if not previous_touches[touch.id] then
-            down = down or contains(touch.x, touch.y, volume_x, volume_y, volume_button_size, volume_button_size)
-            up = up or contains(touch.x, touch.y, volume_plus_x, volume_y, volume_button_size, volume_button_size)
-        end
-    end
-    previous_touches = active_touches
-    if down == up then return end
-
-    local change = up and volume_step or -volume_step
-    local next_volume = math.max(0, math.min(100, master_volume + change))
-    if next_volume == master_volume then return end
-    master_volume = next_volume
-    settings.master_volume = master_volume
-    volume_save_failed = not fs.write_table(settings_path, settings)
-end
-
-local function draw_volume()
-    local size = volume_button_size
-    local text_y = volume_y + (size - 8) // 2
-    gfx.rectfill(volume_x, volume_y, volume_width, size, colors.panel)
-    gfx.rect(volume_x, volume_y, size, size, colors.border)
-    gfx.rect(volume_plus_x, volume_y, size, size, colors.border)
-    centered("-", volume_x, text_y, size, colors.text)
-    centered("+", volume_plus_x, text_y, size, colors.text)
-    centered(master_volume .. "%", volume_x + size, text_y, volume_width - size * 2, colors.text)
-    if volume_save_failed then
-        centered("Vol unsaved", action_x, volume_y + size + 3, action_width, colors.hint)
-    end
-end
-
 local function draw_action(x, y, label, pressed)
     local radius = action_height // 2 - 1
     local cx, cy = x + action_width // 2, y + action_height // 2
@@ -142,7 +102,6 @@ local function draw_controls()
     centered(fps_label, 6, 10, 84, colors.text)
     centered(cpu0_label, 6, 22, 84, colors.hint)
     if cpu1_label then centered(cpu1_label, 6, 34, 84, colors.hint) end
-    draw_volume()
     gfx.circfill(stick_x, stick_y, stick_radius, colors.panel)
     gfx.circ(stick_x, stick_y, stick_radius, colors.border)
     gfx.circfill(stick_x + knob_dx, stick_y + knob_dy, knob_radius, stick_id and colors.active or colors.hint)
@@ -155,7 +114,7 @@ end
 local function start_cartridge(path)
     local source, map, flags, pixels, sound_rows, music_rows = read_cartridge(path)
     atlas = assert(gfx.create_sprite(viewport, viewport))
-    local sfx, music, advance_audio = make_audio(sound_rows, function() return master_volume / 100 end, music_rows)
+    local sfx, music, advance_audio = make_audio(sound_rows, music_rows)
     local env, fill_atlas = make_pico8(atlas, map, flags, pixels, button,
         function(index) return pressed[index] == true end, left, top, sfx, music)
     local name = "@" .. path
@@ -213,7 +172,6 @@ end
 local function draw_launcher()
     gfx.cls()
     centered("PICO-8 Player", 0, 28, width, colors.text)
-    draw_volume()
     if message then
         local text = message:gsub("%c", " ")
         local columns = (width - 24) // 6
@@ -283,12 +241,6 @@ local function step(dt)
 end
 
 function init(state)
-    settings = fs.read_table(settings_path) or {}
-    local saved_volume = settings.master_volume
-    master_volume = 75
-    if math.type(saved_volume) == "integer" and saved_volume >= 0 and saved_volume <= 100 then
-        master_volume = saved_volume
-    end
     width, height = gfx.width, gfx.height
     left, top = (width - viewport) // 2, (height - viewport) // 2
     local game_bottom = top + viewport
@@ -297,8 +249,6 @@ function init(state)
     stick_x = left // 2
     action_x = left + viewport + 12
     action_width = gfx.width - action_x - 12
-    volume_x = action_x + action_width - volume_width
-    volume_plus_x = action_x + action_width - volume_button_size
     jump_x, dash_x = action_x + 8, action_x - 8
     colors = {
         panel = gfx.rgb(22, 23, 34),
@@ -326,7 +276,8 @@ function update(dt)
         os.exit()
         return
     end
-    update_volume(touches)
+    previous_touches = {}
+    for _, touch in ipairs(touches) do previous_touches[touch.id] = true end
     if not cart then update_launcher(touches); return end
     update_audio(dt)
     sample_stats(dt)

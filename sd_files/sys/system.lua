@@ -4,6 +4,7 @@ local raw_input = input
 local Gate = require("input_gate")
 local input = Gate.new(raw_input)
 local config = fs.read_table("/sd/sys/config.ltab") or {}
+local app_audio = require("lib.app_audio").new(audio, config.master_volume)
 local idle = require("idle").new(raw_input, input, config)
 local battery = require("widgets.battery")
 local battery_monitor = require("battery_monitor")
@@ -59,10 +60,11 @@ local function show_error(err)
 end
 
 local app_input = setmetatable({touch = function()
-    local contacts = raw_input.touch()
+    local contacts = input.touch()
     return app_frame and taskbar:app_touch(contacts) or contacts
-end}, {__index = raw_input})
+end}, {__index = input})
 runner = require("app_runner").new(app_input, show_error, {
+    on_finish = function() app_audio:reset() end,
     open = function(request) pending_open = request end,
     refresh = function() return associations:refresh() end,
     file_dialog = function(request)
@@ -269,7 +271,7 @@ local function launch_app(app, args)
         end
         active_app = app
         opened_apps[fs.fat_name_key(app.path)] = launcher_entry(app)
-        runner:launch(app.path, args)
+        runner:launch(app.path, args, {input = app_input, audio = app_audio:create_proxy()})
     end)
     input.reset()
     refresh_task_apps()
@@ -318,6 +320,7 @@ local function restore_shell(refresh_shortcuts)
 end
 
 function init()
+    app_audio:reset()
     associations:refresh()
     restore_shell(true)
 end
@@ -392,6 +395,20 @@ local function update_app_dialog(dialog, dt)
     end
 end
 
+local function close_system_menu(menu, action)
+    dialogs:pop("system")
+    menu:close()
+    taskbar:reset()
+    input.reset()
+    if action == "exit" then
+        runner:finish("forced")
+    elseif action == "suspend" then
+        notification = nil
+        runner:suspend()
+        runner:transition()
+    end
+end
+
 local function update_system(dt, dirty)
     if pending_open and not runner:active() then
         process_open()
@@ -402,8 +419,29 @@ local function update_system(dt, dirty)
         if notification_age >= 4 then notification = nil end
         local previous = active_app
         local switch_to
+        local menu = dialogs:top("system")
         local dialog = dialogs:top("app")
-        if dialog then
+        if menu then
+            local action = menu:poll(input, dt)
+            if action == "volume_down" or action == "volume_up" then
+                local percent = math.floor(app_audio.system_volume * 100 + 0.5)
+                local step = action == "volume_up" and 5 or -5
+                app_audio:set_system_volume(math.max(0, math.min(100, percent + step)) / 100)
+                menu:set_volume(app_audio.system_volume)
+            elseif action then
+                close_system_menu(menu, action)
+            end
+        elseif raw_input.key("ctrl") and raw_input.keyp("escape", false) then
+            local err
+            menu, err = require("lib.dialogs.system_menu").new(colors, not app_frame, app_audio.system_volume)
+            if menu then
+                dialogs:push(menu, "system")
+                taskbar:reset()
+                input.reset()
+            else
+                show_error(err)
+            end
+        elseif dialog then
             update_app_dialog(dialog, dt)
         else
             local held_app, held_active
@@ -521,11 +559,12 @@ function update(dt)
             gfx.target()
             gfx.spr(app_frame, 0, 0)
         end
-        local dialog = dialogs:top("app")
+        local menu = dialogs:top("system")
+        local dialog = menu or dialogs:top("app")
         local show_dialog = dialog and (not dialog.draw_background or dialog:draw_background())
         if app_frame then draw_taskbar() end
-        if show_dialog then dialogs:draw("app") end
-        if notification then
+        if show_dialog then dialogs:draw(menu and "system" or "app") end
+        if notification and not menu then
             -- Rejection leaves the app alive; show its reason above the app's frame.
             local width = app_frame and app_frame.width or gfx.width
             gfx.rectfill(0, 0, width, 16, colors.panel)

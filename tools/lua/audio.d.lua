@@ -78,7 +78,7 @@ function audio.set_waveform(voice, waveform) end
 ---@return boolean queued
 function audio.set_volume(voice, volume) end
 
----Set the overall output gain.
+---Set the master gain. The SD shell multiplies it by the system gain.
 ---@param volume number Linear gain (0–1).
 ---@return boolean queued
 function audio.set_master_volume(volume) end

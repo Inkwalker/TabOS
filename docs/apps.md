@@ -61,7 +61,7 @@ Hooks are optional global functions. Only `save_state()` returns a result the ru
 | `init(state, explicit_args)` | Runs after `app.lua` unless it requests exit or suspension. Receives saved state or `nil` and a boolean indicating whether new arguments were supplied. |
 | `update(dt)` | Targets 30 Hz. `dt` is elapsed seconds. Omit this hook for an app that closes after initialization. |
 | `save_state()` | Return a plain table or `nil` on suspension. `nil, message`, an invalid result, or an error cancels suspension. |
-| `deinit(reason)` | Runs once on close with `"exit"`, `"forced"` (**Ctrl+Esc**), `"error"`, or `"suspend"`. The runner reports cleanup errors. |
+| `deinit(reason)` | Runs once on close with `"exit"`, `"forced"` (**Exit App** in the system menu or **Ctrl+Esc** in recovery), `"error"`, or `"suspend"`. The runner reports cleanup errors. |
 
 The SD shell sets the canvas before loading `app.lua` and calls `gfx.flip()` after app and shell drawing. Pixels persist between updates and clipping resets after presentation. The shell blocks keys and touches held across transitions until release.
 
@@ -69,11 +69,12 @@ Renderer state can change between calls to `update(dt)`. Set the drawing state y
 
 ## Suspension and resume
 
-The runner keeps one RAM session per normalized, case-insensitive bundle path until restart, even without a snapshot. Exit, **Ctrl+Esc**, and callback errors skip state saving. Use strings, numbers, booleans, and plain tables in snapshots. Treat the snapshot as read-only during cleanup and restore because the runner stores it by reference.
+The runner keeps one RAM session per normalized, case-insensitive bundle path until restart, even without a snapshot. Exiting and callback errors skip state saving. Use strings, numbers, booleans, and plain tables in snapshots. Treat the snapshot as read-only during cleanup and restore because the runner stores it by reference.
 
 Relaunching reloads the app and reuses saved arguments unless new ones are supplied. Successful initialization consumes the session. Load or initialization errors preserve it for retry.
 
 - Tap **Home** to suspend and return to the desktop. If suspension is rejected, the app stays active.
+- Press **Ctrl+Esc** to open the system menu in a running app. Choose **Suspend App**, **Exit App**, or **Cancel** by touch or with the arrow keys and **Enter**.
 - Tap a suspended taskbar icon to resume it, suspending the current app if needed. Tap `>` to cycle through overflow pages.
 - Hold the running app's taskbar icon and confirm **Suspend App** to return to the desktop.
 - Hold a suspended taskbar icon and confirm **Forget Session** to discard it. The same confirmation is available from the desktop shortcut menu.
