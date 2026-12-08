@@ -1,17 +1,27 @@
 local AppIcon = require("lib.app_icon")
+local clock = require("widgets.clock")
 local Taskbar = {}
 Taskbar.__index = Taskbar
 Taskbar.HOME = {}
 local hold_seconds = 0.6
+local slot_height = 20
+local first_slot_y = 12
+local home_y = first_slot_y + 7 * slot_height
 
 local function contains(item, contact)
     return contact.x >= 300 and contact.x < 320
-        and contact.y >= item.y and contact.y < item.y + 20
+        and contact.y >= item.y and contact.y < item.y + slot_height
 end
 
 function Taskbar.new()
+    local clock_data = fs.read_table("/sd/sys/clock.font")
     return setmetatable({targets = {}, icons = {}, page = 1, held = true,
+        clock_font = clock_data and gfx.create_font(clock_data),
         home_icon = assert(gfx.load_sprite("/sd/sys/spr/home.png"))}, Taskbar)
+end
+
+function Taskbar:refresh_clock()
+    if self.clock_font then return clock.refresh() end
 end
 
 local function close_icons(icons)
@@ -129,18 +139,24 @@ function Taskbar:draw(apps, runner, colors, active, battery)
     end
     local first = (self.page - 1) * slots + 1
     for index = first, math.min(#running, first + slots - 1) do
-        icon(running[index], 20 + (index - first) * 20, index == active_index)
+        icon(running[index], first_slot_y + (index - first) * slot_height, index == active_index)
     end
     close_icons(self.icons)
     self.icons = visible_icons
     if pages > 1 then
-        gfx.print(307, 146, ">", colors.text)
-        self.targets[#self.targets + 1] = {y = 140, next_page = true, pages = pages}
+        local page_y = home_y - slot_height
+        gfx.print(307, page_y + 6, ">", colors.text)
+        self.targets[#self.targets + 1] = {y = page_y, next_page = true, pages = pages}
     end
-    gfx.rectfill(301, 161, 18, 18,
+    gfx.rectfill(301, home_y + 1, 18, 18,
         self.pressed and self.pressed.home and colors.pressed or colors.panel)
-    gfx.spr(self.home_icon, 302, 162, colors.home_sprite_key)
-    self.targets[#self.targets + 1] = {y = 160, home = true}
+    gfx.spr(self.home_icon, 302, home_y + 2, colors.home_sprite_key)
+    self.targets[#self.targets + 1] = {y = home_y, home = true}
+    if self.clock_font then
+        local previous_font = gfx.set_font(self.clock_font)
+        clock.draw(301, home_y + slot_height + 1, colors.text)
+        gfx.set_font(previous_font)
+    end
 end
 
 return Taskbar

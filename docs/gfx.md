@@ -4,6 +4,8 @@ Drawing starts with a 320 × 180 landscape canvas with origin `(0, 0)` at the to
 
 The Lua shell calls `gfx.flip()` at the end of each update, after app and shell drawing. Apps do not need to present frames themselves. Explicit calls remain available, including `gfx.flip(sprite)` for saving canvas pixels.
 
+Renderer state can change between calls to an app's `update(dt)`. The shell shares the renderer, and `gfx.flip()` resets clipping. Set the font, drawing color, fill pattern, and clip rectangle your app needs before drawing in each update.
+
 | API | Behavior |
 | --- | --- |
 | `gfx.width`, `gfx.height` | Active canvas dimensions in pixels. |
@@ -33,7 +35,7 @@ The Lua shell calls `gfx.flip()` at the end of each update, after app and shell 
 | `gfx.ttri(spr, x1, y1, x2, y2, x3, y3, u1, v1, u2, v2, u3, v3)` | **Experimental.** Draw a textured triangle. Each `(u, v)` pair maps to the corresponding `(x, y)` vertex. |
 | `gfx.print(x, y, text [, color])` | Draw a string in the active font starting at `(x, y)` with automatic wrapping disabled. |
 | `gfx.create_font(data)` | Create a proportional 1-bit font from a font table. Return font userdata, or `nil, error` if the data is invalid or allocation fails. |
-| `gfx.set_font([font])` | Select a font for subsequent text commands. Omit the argument or pass `nil` to restore `Font0`, the default system font. |
+| `gfx.set_font([font])` | Select a font for subsequent text commands. Return the previous font, or `nil` if the default system font was selected. Omit the argument or pass `nil` to select the default. |
 | `gfx.load_sprite(path)` | Load a PNG at its native dimensions. Return a sprite object, or `nil, error` on failure. |
 | `gfx.create_sprite(width, height)` | Allocate a black RGB565 sprite in PSRAM. Dimensions must be in 1–32767. Return a sprite object, or `nil, error` on allocation failure. |
 | `gfx.spr(sprite, x, y [, transparent [, flip_x [, flip_y]]])` | Draw a sprite with its top-left at `(x, y)`. Optional `transparent` skips an RGB565 color. Mirror flags default to `false`. |

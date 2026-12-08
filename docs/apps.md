@@ -65,6 +65,8 @@ Hooks are optional global functions. Only `save_state()` returns a result the ru
 
 The SD shell sets the canvas before loading `app.lua` and calls `gfx.flip()` after app and shell drawing. Pixels persist between updates and clipping resets after presentation. The shell blocks keys and touches held across transitions until release.
 
+Renderer state can change between calls to `update(dt)`. Set the drawing state your app needs before drawing in each update.
+
 ## Suspension and resume
 
 The runner keeps one RAM session per normalized, case-insensitive bundle path until restart, even without a snapshot. Exit, **Ctrl+Esc**, and callback errors skip state saving. Use strings, numbers, booleans, and plain tables in snapshots. Treat the snapshot as read-only during cleanup and restore because the runner stores it by reference.

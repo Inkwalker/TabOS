@@ -96,8 +96,9 @@ end
 local function refresh_status()
     local battery_changed, level, charging = battery.refresh()
     battery_monitor.update(level, charging, config.auto_shutdown)
+    local clock_changed = taskbar:refresh_clock()
     status_elapsed = 0
-    return battery_changed
+    return battery_changed or clock_changed
 end
 
 local function launcher_entry(app)

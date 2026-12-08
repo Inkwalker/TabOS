@@ -268,7 +268,8 @@ int set_font(lua_State* state)
     }
     if (!active_canvas()) return luaL_error(state, "gfx has no active canvas");
 
-    // Keep the selected font alive even if the script drops its copy.
+    // Return the previous selection and keep the new font alive in the registry.
+    lua_rawgetp(state, LUA_REGISTRYINDEX, &active_font_key);
     if (font) lua_pushvalue(state, 1);
     else lua_pushnil(state);
     lua_rawsetp(state, LUA_REGISTRYINDEX, &active_font_key);
@@ -277,7 +278,7 @@ int set_font(lua_State* state)
     DrawCommand command{DrawOp::set_font};
     command.payload.font = font;
     enqueue(command);
-    return 0;
+    return 1;
 }
 
 void register_font_type(lua_State* state)
