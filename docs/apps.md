@@ -79,4 +79,4 @@ Relaunching reloads the app and reuses saved arguments unless new ones are suppl
 - Hold the running app's taskbar icon and confirm **Suspend App** to return to the desktop.
 - Hold a suspended taskbar icon and confirm **Forget Session** to discard it. The same confirmation is available from the desktop shortcut menu.
 
-Custom shells can request, check, read, or discard sessions with `runner:suspend()`, `runner:has_session(path)`, `runner:session(path)`, and `runner:forget(path)`. See [Bricks](../sd_files/demos/bricks.tap/app.lua) for a modular app example.
+Custom shells can pass a fresh app environment to `runner:launch(path, args, env)`. The runner uses that table for app globals and bundle imports, gates its `input`, and installs lifecycle functions on `os`. A plain table inherits the standard globals. When omitted, the runner creates the environment. Custom shells can request, check, read, or discard sessions with `runner:suspend()`, `runner:has_session(path)`, `runner:session(path)`, and `runner:forget(path)`. See [Bricks](../sd_files/demos/bricks.tap/app.lua) for a modular app example.

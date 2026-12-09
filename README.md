@@ -1,14 +1,26 @@
 # TabOS
 
-Lua-based firmware for the **M5Stack Tab5 (ESP32-P4)**, built with ESP-IDF. Includes a shell, a 320×180 drawing canvas, touch/keyboard/IMU input, SD card storage, and USB MTP file transfer.
+Lua-based firmware for the **M5Stack Tab5 (ESP32-P4)**, built with ESP-IDF.
+TabOS includes a Lua-based operating system with a set of tools for on-device development.
+The goal of this project is to bring fantasy consoles to real hardware.
+
+## Features
+
+- Desktop shell with a taskbar, shortcuts, and app switching.
+- Bundled `.tap` apps include a file manager, a code editor, and editors for sprites and fonts.
+- Lua APIs for a 320×180 drawing canvas
+- Wavetable generative audio.
+- Touch, built-in keyboard, and IMU input, plus USB HID keyboard and mouse support.
+- SD card storage and USB MTP file transfer.
+- Recovery shell in internal flash and automatic firmware crash report export to SD.
 
 ## Apps
 
 The build packages `recovery_files/` into the recovery flash partition.
-At boot, press **Del** within three seconds to enter recovery shell on the recovery partition. 
+At boot, press **Del** within three seconds to enter the recovery shell on the recovery partition.
 
-TabOS loads `/sd/sys/system.lua`, falling back to `/rec/sys/system.lua` if missing or unloadable.
-Exact boot sequence is defined in `/recovery_files/boot.lua`.
+TabOS loads `/sd/sys/system.lua`. If that file is missing or fails to load, TabOS falls back to `/rec/sys/system.lua`.
+The exact boot sequence is defined in `/recovery_files/boot.lua`.
 
 This repo includes system scripts and app bundles in `sd_files/`. After flashing, copy the contents of `sd_files/sys/` to `/sd/sys/` and the `sd_files/*.tap` bundle directories to `/sd/apps/`. On an existing installation, keep your `/sd/sys/apps.ltab` preferences and add `files_app = "/sd/apps/files.tap"` to your system config if needed.
 
@@ -30,7 +42,7 @@ After dependencies are downloaded or refreshed, run `python tools/patch_esp_tiny
 and rebuild before flashing. This fixes an `esp_tinyusb` 3.0.0 MTP bug that shows
 nested SD card files in the root directory. The script is safe to rerun.
 
-Project is configured to run in VS Code.
+The project is configured to run in VS Code.
 
 ## Firmware crash reports
 
