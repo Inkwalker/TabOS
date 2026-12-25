@@ -49,7 +49,7 @@ struct Voice {
 
     unsigned position() const
     {
-        return last_was_tone && (remaining != 0 || effect) ? current_note + 1 : 0;
+        return (last_was_tone || resting) && (remaining != 0 || effect) ? current_note + 1 : 0;
     }
 
     void stop(bool finish_playback = false)
@@ -83,12 +83,12 @@ struct Voice {
             stop(command.finish_playback);
             break;
         case Action::SetFrequency:
-            if (remaining != 0 && !sound) {
+            if (remaining != 0 && !sound && !resting) {
                 instrument().set_frequency(command.value);
             }
             break;
         case Action::SetWaveform:
-            if (remaining != 0 && !sound && select_waveform(command.waveform)) {
+            if (remaining != 0 && !sound && !resting && select_waveform(command.waveform)) {
                 instrument().match_phase(last_source);
             }
             break;
@@ -109,7 +109,7 @@ struct Voice {
                 start(pop());
             }
         }
-        if (remaining != 0) {
+        if (remaining != 0 && !resting) {
             last_source = sound ? sound->sample(sound_position++) : instrument().sample();
             const auto result = output();
             envelope = std::min(envelope + attack_step, envelope_max);
@@ -118,12 +118,14 @@ struct Voice {
             }
             return result;
         }
+        if (remaining != 0) {
+            --remaining;
+        }
         if (envelope == 0) {
             return 0;
         }
 
         // Extend the oscillator or the final WAV sample through the release.
-        releasing = true;
         --envelope;
         if (last_was_tone) {
             last_source = instrument().sample();
@@ -165,7 +167,7 @@ private:
     bool effect_jumps_enabled = true;
     Waveform active_waveform = Waveform::Sine;
     bool last_was_tone = false;
-    bool releasing = false;
+    bool resting = false;
 
     Instrument& instrument()
     {
@@ -266,13 +268,15 @@ private:
 
     void start_sound(const Command& command)
     {
+        // Count the rest while releasing the previous source at its original gain.
+        resting = command.action == Action::PlayTone && command.tone_volume == 0;
+        if (resting) {
+            remaining = command.tone_samples;
+            return;
+        }
         if (envelope == 0 || !last_was_tone) {
             instrument().reset_phase();
         }
-        if (releasing && envelope != 0) {
-            envelope = envelope_max;
-        }
-        releasing = false;
 
         last_was_tone = command.action == Action::PlayTone;
         source_gain = last_was_tone ? command.tone_volume : gain_max;
