@@ -24,6 +24,8 @@ function File.read(path)
     for key in pairs(data.notes) do
         if not integer(key, 1, 32) then return nil, "Invalid sound step index" end
     end
+    local steps = data.steps
+    if steps ~= nil and not integer(steps, 1, 32) then return nil, "Invalid sound length" end
     local notes, first = {}
     for i = 1, 32 do
         local n = data.notes[i]
@@ -32,11 +34,12 @@ function File.read(path)
             return nil, "Invalid sound step " .. i
         end
         notes[i] = {pitch = n.pitch, volume = n.volume, wave = wave}
-        if not first and n.volume > 0 then first = i end
+        if not first and i <= (steps or 32) and n.volume > 0 then first = i end
     end
     first = first or 1
     return {path = path, source = info, notes = notes, length = length, loop = data.loop,
-        lane = 1, selected = first, base = math.min(108, notes[first].pitch // 12 * 12)}
+        steps = steps or Sound.legacy_steps(notes), lane = 1, selected = first,
+        base = math.min(108, notes[first].pitch // 12 * 12)}
 end
 
 function File.write(path, expected, state)
@@ -49,7 +52,7 @@ function File.write(path, expected, state)
     elseif actual then
         return nil, "File already exists. Use Save As."
     end
-    local data = {version = 1, step_ms = Sound.lengths[state.length], loop = state.loop, notes = {}}
+    local data = {version = 1, step_ms = Sound.lengths[state.length], steps = state.steps, loop = state.loop, notes = {}}
     for i, n in ipairs(state.notes) do
         data.notes[i] = {pitch = n.pitch, volume = n.volume, waveform = Sound.waves[n.wave]}
     end

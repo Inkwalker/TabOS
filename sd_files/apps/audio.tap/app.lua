@@ -11,8 +11,8 @@ local wave_shapes = {
     {3, 1, 1, 3, 5, 5, 3}, {6, 3, 0, 3, 6, 3, 6}, {2, 6, 1, 4, 0, 5, 3}, {3, 0, 3, 6, 3, 1, 3},
 }
 local lanes = {
-    {label = "Volume", key = "volume", min = 0, max = 100, step = 5},
-    {label = "Waveform", key = "wave", min = 1, max = #Sound.waves, step = 1},
+    {label = "Vol", key = "volume", min = 0, max = 100, step = 5},
+    {label = "Wave", key = "wave", min = 1, max = #Sound.waves, step = 1},
 }
 local cell, steps = 8, 32
 local grid_width = cell * steps
@@ -62,7 +62,7 @@ local function message(title, detail, accept, callback)
 end
 
 local function new_sound()
-    return {notes = Sound.new(), base = 60, selected = 1, lane = 1, loop = false, length = 7, dirty = false}
+    return {notes = Sound.new(), steps = steps, base = 60, selected = 1, lane = 1, loop = false, length = 7, dirty = false}
 end
 
 local function replace_sound(next_state, status)
@@ -131,15 +131,20 @@ local function file_action(command)
     if not queued then message("File picker failed", err) end
 end
 
-local function play()
-    if Sound.last_step(state.notes) == 0 then notice = "Draw a pitch" return end
-    playing = Playback.new()
+local function set_steps(count)
+    count = clamp(count, 1, steps)
+    if count ~= state.steps then state.dirty = true end
+    state.steps, notice = count, nil
 end
 
 local function action(key)
     notice = nil
     if key == "play" then
-        if playing then stop() else play() end
+        if playing then stop() return end
+        for i = 1, state.steps do
+            if state.notes[i].volume > 0 then playing = Playback.new() return end
+        end
+        notice = "Draw a pitch"
     elseif key == "loop" then
         state.dirty = true
         state.loop = not state.loop
@@ -176,6 +181,7 @@ local function keyboard()
     elseif input.key("ctrl") and pressed("o", false) then file_action("Open")
     elseif input.key("ctrl") and pressed("s", false) then file_action(input.key("alt") and "Save As" or "Save")
     elseif pressed("space", false) then action("play")
+    elseif pressed("l", false) then set_steps(state.selected)
     elseif pressed("s", false) then action("scale")
     elseif pressed("tab", false) then action(state.lane % #lanes + 1)
     elseif pressed("delete") or pressed("backspace") then action("erase")
@@ -217,9 +223,11 @@ local function begin_touch(t)
             if t.x >= c[1] and t.x < c[1] + c[2] then action(c[3]) end
         end
     elseif t.y >= bottom then
-        if t.x < 112 then action(t.x // 56 + 1)
-        elseif t.x < 136 then action("shorter")
-        elseif t.x >= 182 and t.x < 206 then action("longer") end
+        if t.x < 64 then action(t.x // 32 + 1)
+        elseif t.x < 84 then action("shorter")
+        elseif t.x >= 122 and t.x < 142 then action("longer")
+        elseif t.x >= 142 and t.x < 162 then set_steps(state.steps - 1)
+        elseif t.x >= 200 and t.x < 220 then set_steps(state.steps + 1) end
     elseif t.x >= left then
         if selecting then drag.key = "select"
         elseif t.y < lane_y then drag.key = "pitch"
@@ -274,10 +282,13 @@ local function draw_column(i, lane)
     local n = state.notes[i]
     local selected = i == state.selected
     local active = playing and position == i
-    local color = selected and gold or mint
-    gfx.rectfill(x, grid_y, width, bottom - grid_y, active and button or selected and focus or panel)
-    for _, y in ipairs(scale_rows) do
-        gfx.rectfill(x, y, width, cell - 1, (active or selected) and scale_focus or scale_bg)
+    local outside = i > state.steps
+    local color = outside and muted or selected and gold or mint
+    gfx.rectfill(x, grid_y, width, bottom - grid_y, active and button or selected and focus or outside and bg or panel)
+    if not outside then
+        for _, y in ipairs(scale_rows) do
+            gfx.rectfill(x, y, width, cell - 1, (active or selected) and scale_focus or scale_bg)
+        end
     end
     if active then gfx.rectfill(x, grid_y, 1, bottom - grid_y, mint) end
     if selected then gfx.rectfill(x, grid_y - 2, width, 2, gold) end
@@ -292,11 +303,11 @@ local function draw_column(i, lane)
     local value = n[lane.key]
     local range = bottom - lane_y - 4
     local h = math.floor((value - lane.min) / (lane.max - lane.min) * range + 0.5)
-    local ink = selected and gold or blue
+    local ink = outside and button or selected and gold or blue
     if lane.key == "wave" then
         gfx.rectfill(x, bottom - 4 - h, width, 4, ink)
         local y = h > range // 2 and bottom - 11 or lane_y + 3
-        for j, v in ipairs(wave_shapes[value]) do gfx.rectfill(x + j - 1, y + v, 1, 2, text) end
+        for j, v in ipairs(wave_shapes[value]) do gfx.rectfill(x + j - 1, y + v, 1, 2, outside and muted or text) end
     elseif value > 0 then
         h = math.max(2, h)
         gfx.rectfill(x + 1, bottom - h, width - 2, h, ink)
@@ -394,6 +405,15 @@ local function update_modal(contact)
     return true
 end
 
+local function stepper(x, label, value)
+    gfx.rectfill(x, 154, 18, 26, button)
+    gfx.rectfill(x + 58, 154, 18, 26, button)
+    center(x, 163, 18, "-", text)
+    center(x + 58, 163, 18, "+", text)
+    center(x + 18, 156, 40, label, muted)
+    center(x + 18, 169, 40, value, text)
+end
+
 draw = function()
     gfx.set_font()
     gfx.clip()
@@ -423,23 +443,20 @@ draw = function()
     for j = 0, steps - 1, 4 do
         gfx.rectfill(boundary(j) - 1, grid_y, 1, bottom - grid_y, j % 8 == 0 and muted or button)
     end
+    gfx.rectfill(boundary(state.steps) - 1, grid_y, 1, bottom - grid_y, gold)
     local units = {{"100", "0"}, {"Ph", "Sin"}}
     center(0, lane_y + 1, left, units[state.lane][1], muted)
     center(0, bottom - 10, left, units[state.lane][2], muted)
     for i, item in ipairs(lanes) do
-        local x = (i - 1) * 56
-        gfx.rectfill(x, 154, 54, 26, lane == item and blue or button)
-        center(x, 163, 54, item.label, lane == item and bg or text)
+        local x = (i - 1) * 32
+        gfx.rectfill(x, 154, 30, 26, lane == item and blue or button)
+        center(x, 163, 30, item.label, lane == item and bg or text)
     end
-    gfx.rectfill(112, 154, 23, 26, button)
-    gfx.rectfill(183, 154, 23, 26, button)
-    center(112, 163, 23, "-", text)
-    center(183, 163, 23, "+", text)
-    center(135, 156, 48, "Step", muted)
-    center(135, 169, 48, Sound.lengths[state.length] .. " ms", text)
+    stepper(64, "Step", Sound.lengths[state.length] .. "ms")
+    stepper(142, "Length", tostring(state.steps))
     local n = state.notes[state.selected]
-    gfx.print(210, 156, string.format("#%02d %s %d%%", state.selected, Sound.name(n.pitch), n.volume), gold)
-    gfx.print(210, 169, notice or Sound.waves[n.wave], text)
+    gfx.print(222, 156, string.format("#%02d %s %d%%", state.selected, Sound.name(n.pitch), n.volume), gold)
+    gfx.print(222, 169, notice or Sound.waves[n.wave], text)
     if modal then draw_modal() end
 end
 
@@ -460,6 +477,7 @@ function init(saved, explicit_args)
         copy.dirty = true
         state = copy
     end
+    if not state.steps then state.steps = Sound.legacy_steps(state.notes) end
     if launch_path and (not saved or explicit_args) then open_file(os.path(launch_path)) end
     draw()
 end

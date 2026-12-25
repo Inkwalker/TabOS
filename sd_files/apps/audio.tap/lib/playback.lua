@@ -26,10 +26,6 @@ end
 
 function Playback:schedule(state)
     local q = self.queue
-    local last = Sound.last_step(state.notes)
-    -- Keep time through a temporarily empty loop while the user redraws it.
-    if last > 0 then self.loop_end = last
-    elseif state.loop then last = self.loop_end or 0 end
     local duration = Sound.lengths[state.length] / 1000
     -- Match the mixer's rounding so fractional sample counts don't drift.
     local seconds = math.floor(duration * 22050 + 0.5) / 22050
@@ -37,12 +33,12 @@ function Playback:schedule(state)
     for _, entry in ipairs(q) do ahead = ahead + entry.remaining end
 
     while ahead < lookahead do
-        local i = successor(self.last_queued, last, state.loop)
+        local i = successor(self.last_queued, state.steps, state.loop)
         if not i then break end
         local n = state.notes[i]
         local hz = 440 * 2 ^ ((n.pitch - 69) / 12)
         if not audio.play_tone(1, hz, Sound.waves[n.wave], n.volume / 100, duration) then
-            if not q[1] then return nil, "Playback failed" end
+            if not q[1] then return nil, "Play failed" end
             break
         end
         self.last_queued = i

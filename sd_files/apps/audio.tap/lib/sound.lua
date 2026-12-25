@@ -20,11 +20,11 @@ function Sound.new()
     return notes
 end
 
--- Silent columns between notes are timed rests. Leave the unused tail out of playback.
-function Sound.last_step(notes)
+-- Older files and sessions stopped at the last audible note.
+function Sound.legacy_steps(notes)
     local last = #notes
     while last > 0 and notes[last].volume == 0 do last = last - 1 end
-    return last
+    return last > 0 and last or #notes
 end
 
 return Sound
