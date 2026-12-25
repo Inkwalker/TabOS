@@ -1,5 +1,5 @@
 local Sound = require("sound")
-local File = {}
+local File = {bank_size = 32}
 
 local function index_of(values, value)
     for i, item in ipairs(values) do
@@ -12,11 +12,8 @@ local function integer(v, low, high)
 end
 
 -- Store milliseconds and waveform names so UI option order can change.
-function File.read(path)
-    local info, err = fs.stat(path)
-    if not info or info.type ~= "file" then return nil, err or "Choose a sound file" end
-    local data, failure = fs.read_table(path)
-    if not data then return nil, failure end
+local function decode(data)
+    if type(data) ~= "table" then return nil, "Invalid sound" end
     local length = index_of(Sound.lengths, data.step_ms)
     if data.version ~= 1 or not length or type(data.loop) ~= "boolean" or type(data.notes) ~= "table" then
         return nil, "Invalid or unsupported sound file"
@@ -37,9 +34,46 @@ function File.read(path)
         if not first and i <= (steps or 32) and n.volume > 0 then first = i end
     end
     first = first or 1
-    return {path = path, source = info, notes = notes, length = length, loop = data.loop,
+    return {notes = notes, length = length, loop = data.loop,
         steps = steps or Sound.legacy_steps(notes), lane = 1, selected = first,
         base = math.min(108, notes[first].pitch // 12 * 12)}
+end
+
+local function encode(state)
+    local data = {version = 1, step_ms = Sound.lengths[state.length], steps = state.steps, loop = state.loop, notes = {}}
+    for i, n in ipairs(state.notes) do
+        data.notes[i] = {pitch = n.pitch, volume = n.volume, waveform = Sound.waves[n.wave]}
+    end
+    return data
+end
+
+function File.copy(sound)
+    return decode(encode(sound))
+end
+
+function File.read(path, is_bank)
+    local info, err = fs.stat(path)
+    if not info or info.type ~= "file" then return nil, err or "Choose a file" end
+    local data, failure = fs.read_table(path)
+    if not data then return nil, failure end
+    local result
+    if is_bank then
+        if data.version ~= 1 or type(data.slots) ~= "table" then return nil, "Invalid sound bank" end
+        result = {slots = {}, active = 1}
+        for id, item in pairs(data.slots) do
+            if not integer(id, 1, File.bank_size) then return nil, "Invalid bank slot" end
+            local sound, problem = decode(item)
+            if not sound then return nil, "Slot " .. id .. " - " .. problem end
+            sound.used = true
+            result.slots[id] = sound
+        end
+    else
+        result, err = decode(data)
+        if not result then return nil, err end
+        result.used = true
+    end
+    result.path, result.source = path, info
+    return result
 end
 
 function File.write(path, expected, state)
@@ -52,9 +86,10 @@ function File.write(path, expected, state)
     elseif actual then
         return nil, "File already exists. Use Save As."
     end
-    local data = {version = 1, step_ms = Sound.lengths[state.length], steps = state.steps, loop = state.loop, notes = {}}
-    for i, n in ipairs(state.notes) do
-        data.notes[i] = {pitch = n.pitch, volume = n.volume, waveform = Sound.waves[n.wave]}
+    if not state.slots then return fs.write_table(path, encode(state)) end
+    local data = {version = 1, slots = {}}
+    for id, sound in pairs(state.slots) do
+        if sound.used then data.slots[id] = encode(sound) end
     end
     return fs.write_table(path, data)
 end

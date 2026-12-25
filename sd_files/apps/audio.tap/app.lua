@@ -36,7 +36,7 @@ local function set_scale(key, index)
     end
 end
 
-local state, drag, notice, selecting
+local bank, state, drag, notice, selecting
 local draw, modal
 local playing, position
 
@@ -65,9 +65,36 @@ local function new_sound()
     return {notes = Sound.new(), steps = steps, base = 60, selected = 1, lane = 1, loop = false, length = 7, dirty = false}
 end
 
+local function select_slot(id)
+    stop()
+    bank.active = id
+    state = bank.slots[id] or new_sound()
+    bank.slots[id] = state
+    modal, notice, selecting = nil, nil, false
+end
+
+local function changed()
+    state.used, state.dirty, bank.dirty = true, true, true
+end
+
+local function replace_bank(next_bank)
+    local function replace()
+        bank = next_bank
+        select_slot(bank.active)
+    end
+    if bank.dirty then
+        message("Discard unsaved bank?", bank.path or "All 32 slots will be replaced.", "Discard", replace)
+    else
+        replace()
+    end
+end
+
 local function replace_sound(next_state, status)
     local function replace()
-        state, notice, selecting = next_state, status, false
+        if state.used or next_state.used then bank.dirty = true end
+        bank.slots[bank.active] = next_state
+        select_slot(bank.active)
+        notice = status
     end
     if state.dirty then
         message("Discard unsaved edits?", filename(state.path), "Discard", replace)
@@ -76,55 +103,60 @@ local function replace_sound(next_state, status)
     end
 end
 
-local function open_file(path)
-    local loaded, err = File.read(path)
+local function open_file(path, is_bank)
+    local loaded, err = File.read(path, is_bank)
     if not loaded then message("Open failed", err) return end
-    replace_sound(loaded, "Opened")
+    if is_bank then replace_bank(loaded) else replace_sound(loaded, "Opened") end
 end
 
-local function write_file(path, expected)
-    local ok, err = File.write(path, expected, state)
+local function write_file(path, expected, target)
+    local ok, err = File.write(path, expected, target)
     if not ok then message("Save failed", err) return end
-    state.path, state.source, state.dirty = path, fs.stat(path), false
+    target.path, target.source, target.dirty = path, fs.stat(path), false
+    if target == bank then
+        for _, sound in pairs(bank.slots) do sound.dirty = false end
+    end
     notice = "Saved"
     if err then message("Saved with warning", err) end
 end
 
-local function save_as(path)
-    if path:lower():sub(-4) ~= ".sfx" then path = path .. ".sfx" end
+local function save_as(path, target, extension)
+    if path:lower():sub(-#extension) ~= extension then path = path .. extension end
     local existing, err, code = fs.stat(path)
     if existing and existing.type == "file" then
-        message("Replace existing file?", filename(path), "Replace", function() write_file(path, existing) end)
+        message("Replace existing file?", filename(path), "Replace", function() write_file(path, existing, target) end)
     elseif existing or code ~= 2 then
         message("Save failed", err or "Choose a file destination")
     else
-        write_file(path)
+        write_file(path, nil, target)
     end
 end
 
-local function file_action(command)
+local function file_action(command, is_bank)
     stop()
     modal, notice = nil, nil
     if command == "New" then
-        replace_sound(new_sound())
+        if is_bank then replace_bank({active = 1, slots = {}}) else replace_sound(new_sound()) end
         return
     end
-    local path = state.path
+    local target = is_bank and bank or state
+    local extension = is_bank and ".bank" or ".sfx"
+    local path = target.path
     local writable = path and path:sub(1, 4) == "/sd/"
-    if command == "Save" and writable and state.source and path:lower():sub(-4) == ".sfx" then
-        write_file(path, state.source)
+    if command == "Save" and writable and target.source and path:lower():sub(-#extension) == extension then
+        write_file(path, target.source, target)
         return
     end
     if not os.file_dialog then message("File picker unavailable") return end
     local opening = command == "Open"
     local options = {mode = opening and "open" or "save", directory = "/sd"}
     if path and (opening or writable) then options.directory = path:match("^(.+)/[^/]+$") end
-    if not opening then options.root, options.name = "/sd", filename(path) end
+    if not opening then options.root, options.name = "/sd", path and filename(path) or "Untitled" .. extension end
     local queued, err = os.file_dialog(options, function(file, failure)
         drag = nil
         if failure then message("File picker failed", failure)
         elseif file then
-            if opening then open_file(file) else save_as(file) end
+            if opening then open_file(file, is_bank) else save_as(file, target, extension) end
         end
         draw()
     end)
@@ -133,33 +165,35 @@ end
 
 local function set_steps(count)
     count = clamp(count, 1, steps)
-    if count ~= state.steps then state.dirty = true end
+    if count ~= state.steps then changed() end
     state.steps, notice = count, nil
 end
 
 local function action(key)
     notice = nil
-    if key == "play" then
+    if key == "bank" then
+        modal = {bank = true, cursor = bank.active}
+    elseif key == "play" then
         if playing then stop() return end
         for i = 1, state.steps do
             if state.notes[i].volume > 0 then playing = Playback.new() return end
         end
         notice = "Draw a pitch"
     elseif key == "loop" then
-        state.dirty = true
+        changed()
         state.loop = not state.loop
     elseif key == "select" then
         selecting = not selecting
     elseif key == "scale" then
         modal = {scale = scale, root = root}
     elseif key == "erase" then
-        if state.notes[state.selected].volume ~= 0 then state.dirty = true end
+        if state.notes[state.selected].volume ~= 0 then changed() end
         state.notes[state.selected].volume = 0
     elseif key == "-" or key == "+" then
         state.base = clamp(state.base + (key == "+" and 12 or -12), 12, 108)
     elseif key == "shorter" or key == "longer" then
         local length = clamp(state.length + (key == "longer" and 1 or -1), 1, #Sound.lengths)
-        if length ~= state.length then state.dirty = true end
+        if length ~= state.length then changed() end
         state.length = length
     else
         state.lane = key
@@ -170,7 +204,7 @@ local function edit(i, key, value)
     notice = nil
     state.selected = i
     local note = state.notes[i]
-    if note[key] ~= value or (key == "pitch" and note.volume == 0) then state.dirty = true end
+    if note[key] ~= value or (key == "pitch" and note.volume == 0) then changed() end
     note[key] = value
     if key == "pitch" and note.volume == 0 then note.volume = 50 end
 end
@@ -180,6 +214,7 @@ local function keyboard()
     if input.key("ctrl") and pressed("n", false) then file_action("New")
     elseif input.key("ctrl") and pressed("o", false) then file_action("Open")
     elseif input.key("ctrl") and pressed("s", false) then file_action(input.key("alt") and "Save As" or "Save")
+    elseif pressed("b", false) then action("bank")
     elseif pressed("space", false) then action("play")
     elseif pressed("l", false) then set_steps(state.selected)
     elseif pressed("s", false) then action("scale")
@@ -217,7 +252,7 @@ local function begin_touch(t)
     if t.y < 20 then
         if t.x < 44 then
             stop()
-            modal = {menu = true, title = "Sound", detail = filename(state.path) .. (state.dirty and " *" or "")}
+            modal = {menu = true, title = string.format("Sound %02d", bank.active), detail = filename(state.path) .. (state.dirty and " *" or "")}
         end
         for _, c in ipairs(controls) do
             if t.x >= c[1] and t.x < c[1] + c[2] then action(c[3]) end
@@ -228,6 +263,7 @@ local function begin_touch(t)
         elseif t.x >= 122 and t.x < 142 then action("longer")
         elseif t.x >= 142 and t.x < 162 then set_steps(state.steps - 1)
         elseif t.x >= 200 and t.x < 220 then set_steps(state.steps + 1) end
+    elseif t.x < left and t.y >= lane_y then action("bank")
     elseif t.x >= left then
         if selecting then drag.key = "select"
         elseif t.y < lane_y then drag.key = "pitch"
@@ -361,6 +397,71 @@ local function update_scale(contact)
     return true
 end
 
+local bank_actions = {"New", "Open", "Save", "Save As", "Copy", "Done"}
+local function draw_bank()
+    gfx.cls(panel)
+    local name = bank.path and filename(bank.path) or "Untitled.bank"
+    center(0, 7, 300, "Bank" .. (bank.dirty and "*  " or "   ") .. name:sub(1, 40), text)
+    for id = 1, File.bank_size do
+        local x, y = 7 + (id - 1) % 8 * 36, 24 + (id - 1) // 8 * 25
+        local sound = bank.slots[id]
+        local used = sound and sound.used
+        local fill = id == modal.cursor and gold or id == bank.active and mint or used and button or bg
+        gfx.rectfill(x, y, 34, 23, fill)
+        center(x, y + 7, 34, string.format("%02d", id),
+            (fill == gold or fill == mint) and bg or used and text or muted)
+        if used then gfx.rectfill(x + 5, y + 19, 24, 2, fill == button and mint or bg) end
+    end
+    local hint = modal.copy and "Copy %02d to another slot" or "Sound %02d   /   Underlined slots in use"
+    center(0, 129, 300, string.format(hint, bank.active), modal.copy and gold or muted)
+    for i, label in ipairs(bank_actions) do
+        local x = 7 + (i - 1) * 48
+        local on = label == "Copy" and modal.copy
+        gfx.rectfill(x, 146, 46, 27, on and gold or button)
+        center(x, 155, 46, label, on and bg or text)
+    end
+end
+
+local function choose_slot(id)
+    if not modal.copy or id == bank.active then select_slot(id) return end
+    local function duplicate()
+        bank.slots[id] = File.copy(state)
+        select_slot(id)
+        changed()
+    end
+    if bank.slots[id] and bank.slots[id].used then
+        message(string.format("Replace sound %02d?", id),
+            string.format("Copy sound %02d into this slot.", bank.active), "Replace", duplicate)
+    else
+        duplicate()
+    end
+end
+
+local function update_bank(t)
+    local pressed = input.keyp
+    local command
+    if t and t.x >= 7 and t.x < 295 and t.y >= 24 and t.y < 124 then
+        choose_slot(1 + (t.x - 7) // 36 + (t.y - 24) // 25 * 8)
+    elseif t and t.x >= 7 and t.x < 295 and t.y >= 146 and t.y < 173 then
+        command = bank_actions[1 + (t.x - 7) // 48]
+    elseif pressed("enter", false) then choose_slot(modal.cursor)
+    elseif pressed("b", false) then command = "Done"
+    elseif pressed("c", false) then command = "Copy"
+    elseif pressed("s", false) then command = input.key("alt") and "Save As" or "Save"
+    elseif pressed("o", false) then command = "Open"
+    elseif pressed("n", false) then command = "New"
+    else
+        local delta = pressed("left") and -1 or pressed("right") and 1
+            or pressed("up") and -8 or pressed("down") and 8
+        if not delta then return false end
+        modal.cursor = clamp(modal.cursor + delta, 1, File.bank_size)
+    end
+    if command == "Done" then modal = nil
+    elseif command == "Copy" then modal.copy = not modal.copy
+    elseif command then file_action(command, true) end
+    return true
+end
+
 local function draw_modal()
     if modal.scale then return draw_scale() end
     gfx.rectfill(16, 44, 268, 92, blue)
@@ -384,6 +485,8 @@ local function update_modal(contact)
     drag = contact and {id = contact.id} or nil
     if input.keyp("escape", false) then
         modal = nil
+    elseif modal.bank then
+        return update_bank(press and contact)
     elseif modal.scale then
         return update_scale(press and contact)
     elseif press and contact.x >= 22 and contact.x < 278 and contact.y >= 100 and contact.y < 126 then
@@ -418,6 +521,7 @@ draw = function()
     gfx.set_font()
     gfx.clip()
     gfx.fill_pattern(0xffff)
+    if modal and modal.bank then return draw_bank() end
     gfx.cls(bg)
     gfx.rectfill(0, 0, 44, 18, blue)
     center(0, 5, 44, state.dirty and "File*" or "File", bg)
@@ -444,9 +548,9 @@ draw = function()
         gfx.rectfill(boundary(j) - 1, grid_y, 1, bottom - grid_y, j % 8 == 0 and muted or button)
     end
     gfx.rectfill(boundary(state.steps) - 1, grid_y, 1, bottom - grid_y, gold)
-    local units = {{"100", "0"}, {"Ph", "Sin"}}
-    center(0, lane_y + 1, left, units[state.lane][1], muted)
-    center(0, bottom - 10, left, units[state.lane][2], muted)
+    gfx.rectfill(0, lane_y, left - 2, bottom - lane_y, button)
+    center(0, lane_y + 4, left - 2, bank.dirty and "Bank*" or "Bank", text)
+    center(0, bottom - 12, left - 2, string.format("%02d", bank.active), mint)
     for i, item in ipairs(lanes) do
         local x = (i - 1) * 32
         gfx.rectfill(x, 154, 30, 26, lane == item and blue or button)
@@ -460,25 +564,41 @@ draw = function()
     if modal then draw_modal() end
 end
 
-function init(saved, explicit_args)
-    state = saved or new_sound()
-    if saved and not saved.length then
+local function shallow_copy(source)
+    local copy = {}
+    for k, v in pairs(source) do copy[k] = v end
+    return copy
+end
+
+local function restore_sound(saved)
+    if not saved then return new_sound() end
+    local sound = shallow_copy(saved)
+    if not saved.length then
         -- Older sessions stored a duration per note. Keep the selected step's timing.
-        state = {notes = Sound.new(), base = saved.base, selected = saved.selected,
+        sound = {notes = Sound.new(), base = saved.base, selected = saved.selected,
             lane = saved.lane == 3 and 1 or saved.lane, loop = saved.loop,
             length = saved.notes[saved.selected].length}
         for i, n in ipairs(saved.notes) do
-            state.notes[i] = {pitch = n.pitch, volume = n.volume, wave = n.wave}
+            sound.notes[i] = {pitch = n.pitch, volume = n.volume, wave = n.wave}
         end
     end
-    if saved and not saved.path and saved.dirty == nil then
-        local copy = {}
-        for k, v in pairs(state) do copy[k] = v end
-        copy.dirty = true
-        state = copy
+    if not saved.path and saved.dirty == nil then sound.dirty = true end
+    sound.steps = sound.steps or Sound.legacy_steps(sound.notes)
+    sound.used = true
+    return sound
+end
+
+function init(saved, explicit_args)
+    if saved and saved.slots then
+        bank = shallow_copy(saved)
+        bank.slots = shallow_copy(saved.slots)
+    else
+        bank = {active = 1, slots = {[1] = restore_sound(saved)}, dirty = saved ~= nil}
     end
-    if not state.steps then state.steps = Sound.legacy_steps(state.notes) end
-    if launch_path and (not saved or explicit_args) then open_file(os.path(launch_path)) end
+    select_slot(bank.active)
+    if launch_path and (not saved or explicit_args) then
+        open_file(os.path(launch_path), launch_path:lower():sub(-5) == ".bank")
+    end
     draw()
 end
 
@@ -501,7 +621,7 @@ function update(dt)
 end
 
 function save_state()
-    return state
+    return bank
 end
 
 function deinit()
