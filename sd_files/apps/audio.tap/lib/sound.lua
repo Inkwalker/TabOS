@@ -4,8 +4,12 @@ Sound.waves = {"sine", "square", "sawtooth", "triangle", "organ", "noise", "phas
 Sound.lengths = {5, 10, 15, 20, 25, 30, 40, 50, 60, 80, 100, 125, 150, 200, 250, 375, 500, 750, 1000}
 local names = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"}
 
+function Sound.pitch_class(pitch)
+    return names[pitch % 12 + 1]
+end
+
 function Sound.name(pitch)
-    return names[pitch % 12 + 1] .. (pitch // 12 - 1)
+    return Sound.pitch_class(pitch) .. (pitch // 12 - 1)
 end
 
 function Sound.new()

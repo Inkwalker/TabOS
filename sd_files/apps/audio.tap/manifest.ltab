@@ -1,5 +1,7 @@
 {
     name = "Audio Editor",
+    icon = "icon.png",
+    icon_key = rgb(255, 0, 255),
     window = true,
     file_extensions = {".sfx"},
 }

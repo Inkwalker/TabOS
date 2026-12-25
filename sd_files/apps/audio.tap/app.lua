@@ -18,6 +18,24 @@ local cell, steps = 8, 32
 local grid_width = cell * steps
 local left, grid_y, bottom = 300 - grid_width, 20, 153
 local lane_y = grid_y + 13 * cell
+local scales = {
+    {"Off"}, {"Major", 0, 2, 4, 5, 7, 9, 11}, {"Natural minor", 0, 2, 3, 5, 7, 8, 10},
+    {"Major pent.", 0, 2, 4, 7, 9}, {"Minor pent.", 0, 3, 5, 7, 10}, {"Blues", 0, 3, 5, 6, 7, 10},
+}
+local scale_bg, scale_focus = gfx.rgb(23, 65, 69), gfx.rgb(40, 95, 98)
+local root, scale, scale_rows = 0, 1, {}
+
+-- Each visible octave starts and ends on C.
+local function set_scale(key, index)
+    root, scale, scale_rows = key, index, {}
+    local intervals = scales[index]
+    for i = 2, #intervals do
+        local pitch = (key + intervals[i]) % 12
+        scale_rows[#scale_rows + 1] = grid_y + (12 - pitch) * cell
+        if pitch == 0 then scale_rows[#scale_rows + 1] = grid_y end
+    end
+end
+
 local state, drag, notice, selecting
 local draw, modal
 local playing, position
@@ -127,6 +145,8 @@ local function action(key)
         state.loop = not state.loop
     elseif key == "select" then
         selecting = not selecting
+    elseif key == "scale" then
+        modal = {scale = scale, root = root}
     elseif key == "erase" then
         if state.notes[state.selected].volume ~= 0 then state.dirty = true end
         state.notes[state.selected].volume = 0
@@ -156,6 +176,7 @@ local function keyboard()
     elseif input.key("ctrl") and pressed("o", false) then file_action("Open")
     elseif input.key("ctrl") and pressed("s", false) then file_action(input.key("alt") and "Save As" or "Save")
     elseif pressed("space", false) then action("play")
+    elseif pressed("s", false) then action("scale")
     elseif pressed("tab", false) then action(state.lane % #lanes + 1)
     elseif pressed("delete") or pressed("backspace") then action("erase")
     elseif pressed("left") or pressed("right") then
@@ -181,8 +202,8 @@ local function keyboard()
 end
 
 local controls = {
-    {46, 38, "play"}, {86, 38, "loop"}, {126, 22, "-"}, {174, 22, "+"},
-    {198, 56, "select"}, {256, 44, "erase"},
+    {46, 32, "play"}, {80, 32, "loop"}, {114, 18, "-"}, {156, 18, "+"},
+    {176, 42, "select"}, {220, 36, "erase"}, {258, 42, "scale"},
 }
 
 local function begin_touch(t)
@@ -255,6 +276,9 @@ local function draw_column(i, lane)
     local active = playing and position == i
     local color = selected and gold or mint
     gfx.rectfill(x, grid_y, width, bottom - grid_y, active and button or selected and focus or panel)
+    for _, y in ipairs(scale_rows) do
+        gfx.rectfill(x, y, width, cell - 1, (active or selected) and scale_focus or scale_bg)
+    end
     if active then gfx.rectfill(x, grid_y, 1, bottom - grid_y, mint) end
     if selected then gfx.rectfill(x, grid_y - 2, width, 2, gold) end
     if n.volume > 0 then
@@ -281,7 +305,53 @@ end
 
 local menu_items = {"New", "Open", "Save", "Save As", "Cancel"}
 
+local scale_buttons = {}
+for i = 0, 11 do
+    scale_buttons[#scale_buttons + 1] = {x = 18 + i % 6 * 44, y = 28 + i // 6 * 24,
+        w = 44, label = Sound.pitch_class(i), field = "root", value = i}
+end
+for i, item in ipairs(scales) do
+    scale_buttons[#scale_buttons + 1] = {x = 18 + (i - 1) % 3 * 88, y = 82 + (i - 1) // 3 * 24,
+        w = 88, label = item[1], field = "scale", value = i}
+end
+scale_buttons[#scale_buttons + 1] = {x = 18, y = 138, w = 264, label = "Done"}
+
+local function draw_scale()
+    gfx.rectfill(10, 6, 280, 162, blue)
+    gfx.rectfill(11, 7, 278, 160, panel)
+    center(10, 14, 280, "Scale highlighting", text)
+    for _, b in ipairs(scale_buttons) do
+        local color = not b.field and blue or modal[b.field] == b.value and mint or button
+        gfx.rectfill(b.x, b.y, b.w - 2, 22, color)
+        center(b.x, b.y + 7, b.w - 2, b.label, color == button and text or bg)
+    end
+end
+
+local function update_scale(contact)
+    local apply = input.keyp("enter", false)
+    if input.keyp("left") or input.keyp("right") then
+        modal.root = (modal.root + (input.keyp("left") and -1 or 1)) % 12
+    elseif input.keyp("up") or input.keyp("down") then
+        modal.scale = (modal.scale - 1 + (input.keyp("up") and -1 or 1)) % #scales + 1
+    elseif contact then
+        for _, b in ipairs(scale_buttons) do
+            if contact.x >= b.x and contact.x < b.x + b.w and contact.y >= b.y and contact.y < b.y + 24 then
+                if b.field then modal[b.field] = b.value else apply = true end
+                break
+            end
+        end
+    elseif not apply then
+        return false
+    end
+    if apply then
+        set_scale(modal.root, modal.scale)
+        modal = nil
+    end
+    return true
+end
+
 local function draw_modal()
+    if modal.scale then return draw_scale() end
     gfx.rectfill(16, 44, 268, 92, blue)
     gfx.rectfill(17, 45, 266, 90, panel)
     center(18, 54, 264, modal.title, text)
@@ -303,6 +373,8 @@ local function update_modal(contact)
     drag = contact and {id = contact.id} or nil
     if input.keyp("escape", false) then
         modal = nil
+    elseif modal.scale then
+        return update_scale(press and contact)
     elseif press and contact.x >= 22 and contact.x < 278 and contact.y >= 100 and contact.y < 126 then
         local dialog = modal
         modal = nil
@@ -319,7 +391,7 @@ local function update_modal(contact)
     else
         return
     end
-    draw()
+    return true
 end
 
 draw = function()
@@ -330,14 +402,15 @@ draw = function()
     gfx.rectfill(0, 0, 44, 18, blue)
     center(0, 5, 44, state.dirty and "File*" or "File", bg)
     local labels = {play = playing and "Stop" or "Play", loop = "Loop",
-        select = "Select", erase = "Erase"}
+        select = "Select", erase = "Erase", scale = "Scale"}
     for _, c in ipairs(controls) do
         local x, w, key = c[1], c[2], c[3]
         local on = key == "loop" and state.loop or key == "play" and playing or key == "select" and selecting
+            or key == "scale" and scale ~= 1
         gfx.rectfill(x, 0, w, 18, on and mint or button)
         center(x, 5, w, labels[key] or key, on and bg or text)
     end
-    center(148, 5, 26, Sound.name(state.base), text)
+    center(132, 5, 24, Sound.name(state.base), text)
     local lane = lanes[state.lane]
     for i = 1, steps do draw_column(i, lane) end
     for row = 0, 12 do
@@ -393,10 +466,14 @@ end
 
 function update(dt)
     local contact = input.touch()[1]
-    if modal then update_modal(contact) return end
     if playing then playing:advance(dt) end
-    local dirty = touch(contact)
-    if not contact and keyboard() then dirty = true end
+    local dirty
+    if modal then
+        dirty = update_modal(contact)
+    else
+        dirty = touch(contact)
+        if not contact and keyboard() then dirty = true end
+    end
     if playing then
         local current, err = playing:schedule(state)
         if current ~= position then position, dirty = current, true end
