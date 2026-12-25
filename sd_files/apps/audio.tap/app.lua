@@ -1,6 +1,7 @@
 local launch_path = ...
 local Sound = require("sound")
 local Playback = require("playback")
+local Song = require("song")
 local File = require("sound_file")
 local bg, panel, button = gfx.rgb(9,15,24), gfx.rgb(18,28,42), gfx.rgb(42,65,88)
 local text, muted, blue = gfx.rgb(235,242,250), gfx.rgb(160,178,200), gfx.rgb(108,205,255)
@@ -36,9 +37,9 @@ local function set_scale(key, index)
     end
 end
 
-local bank, state, drag, notice, selecting
+local project, state, drag, notice, selecting
 local draw, modal
-local playing, position
+local playing, position, song_player
 
 local function clamp(v, lo, hi)
     return math.max(lo, math.min(hi, v))
@@ -49,7 +50,10 @@ local function boundary(j)
 end
 
 local function stop()
-    if playing then audio.stop(1) end
+    if song_player then
+        for v = 1, Song.voices do audio.stop(v) end
+        song_player = nil
+    elseif playing then audio.stop(1) end
     playing, position = nil, nil
 end
 
@@ -66,24 +70,25 @@ local function new_sound()
 end
 
 local function select_slot(id)
-    stop()
-    bank.active = id
-    state = bank.slots[id] or new_sound()
-    bank.slots[id] = state
+    if not song_player then stop() end
+    project.active = id
+    state = project.slots[id] or new_sound()
+    project.slots[id] = state
     modal, notice, selecting = nil, nil, false
 end
 
 local function changed()
-    state.used, state.dirty, bank.dirty = true, true, true
+    state.used, state.dirty, project.dirty = true, true, true
 end
 
-local function replace_bank(next_bank)
+local function replace_song(next_song)
     local function replace()
-        bank = next_bank
-        select_slot(bank.active)
+        project = next_song
+        project.song_view = true
+        select_slot(project.active)
     end
-    if bank.dirty then
-        message("Discard unsaved bank?", bank.path or "All 32 slots will be replaced.", "Discard", replace)
+    if project.dirty then
+        message("Discard unsaved song?", "The arrangement and all sounds will be replaced.", "Discard", replace)
     else
         replace()
     end
@@ -91,9 +96,9 @@ end
 
 local function replace_sound(next_state, status)
     local function replace()
-        if state.used or next_state.used then bank.dirty = true end
-        bank.slots[bank.active] = next_state
-        select_slot(bank.active)
+        if state.used or next_state.used then project.dirty = true end
+        project.slots[project.active] = next_state
+        select_slot(project.active)
         notice = status
     end
     if state.dirty then
@@ -103,18 +108,23 @@ local function replace_sound(next_state, status)
     end
 end
 
-local function open_file(path, is_bank)
-    local loaded, err = File.read(path, is_bank)
+local function open_file(path, is_song)
+    local loaded, err = File.read(path, is_song)
     if not loaded then message("Open failed", err) return end
-    if is_bank then replace_bank(loaded) else replace_sound(loaded, "Opened") end
+    if is_song then
+        replace_song(loaded)
+    else
+        project.song_view = false
+        replace_sound(loaded, "Opened")
+    end
 end
 
 local function write_file(path, expected, target)
     local ok, err = File.write(path, expected, target)
     if not ok then message("Save failed", err) return end
     target.path, target.source, target.dirty = path, fs.stat(path), false
-    if target == bank then
-        for _, sound in pairs(bank.slots) do sound.dirty = false end
+    if target == project then
+        for _, sound in pairs(project.slots) do sound.dirty = false end
     end
     notice = "Saved"
     if err then message("Saved with warning", err) end
@@ -132,15 +142,16 @@ local function save_as(path, target, extension)
     end
 end
 
-local function file_action(command, is_bank)
+local function file_action(command)
     stop()
     modal, notice = nil, nil
+    local is_song = project.song_view
     if command == "New" then
-        if is_bank then replace_bank({active = 1, slots = {}}) else replace_sound(new_sound()) end
+        if is_song then replace_song(Song.new()) else replace_sound(new_sound()) end
         return
     end
-    local target = is_bank and bank or state
-    local extension = is_bank and ".bank" or ".sfx"
+    local target = is_song and project or state
+    local extension = is_song and ".song" or ".sfx"
     local path = target.path
     local writable = path and path:sub(1, 4) == "/sd/"
     if command == "Save" and writable and target.source and path:lower():sub(-#extension) == extension then
@@ -156,7 +167,7 @@ local function file_action(command, is_bank)
         drag = nil
         if failure then message("File picker failed", failure)
         elseif file then
-            if opening then open_file(file, is_bank) else save_as(file, target, extension) end
+            if opening then open_file(file, is_song) else save_as(file, target, extension) end
         end
         draw()
     end)
@@ -171,15 +182,27 @@ end
 
 local function action(key)
     notice = nil
-    if key == "bank" then
-        modal = {bank = true, cursor = bank.active}
+    if key == "Sound" or key == "Song" then
+        if playing and key == "Song" then stop() end
+        project.song_view = key == "Song"
+    elseif key == "slots" then
+        modal = {slots = true, cursor = project.active}
     elseif key == "play" then
-        if playing then stop() return end
+        if playing or song_player then stop() return end
+        if project.song_view then
+            song_player = Song.player()
+            notice = "Empty song"
+            return
+        end
         for i = 1, state.steps do
             if state.notes[i].volume > 0 then playing = Playback.new() return end
         end
         notice = "Draw a pitch"
     elseif key == "loop" then
+        if project.song_view then
+            project.loop, project.dirty = not project.loop, true
+            return
+        end
         changed()
         state.loop = not state.loop
     elseif key == "select" then
@@ -209,13 +232,47 @@ local function edit(i, key, value)
     if key == "pitch" and note.volume == 0 then note.volume = 50 end
 end
 
+local function page_start()
+    return (project.column - 1) // 8 * 8
+end
+
+local function place(row, column, id)
+    local song = project
+    song.row, song.column = row, column
+    if song.tracks[row][column] ~= id then
+        song.tracks[row][column] = id
+        song.dirty = true
+    end
+    notice = nil
+end
+
+local function song_key(pressed)
+    notice = nil
+    local song = project
+    local row, column = song.row, song.column
+    if pressed("left") or pressed("right") then
+        local delta = pressed("left") and -1 or 1
+        if input.key("ctrl") then select_slot(clamp(project.active + delta, 1, Song.slot_count))
+        else song.column = clamp(column + delta, 1, Song.columns) end
+    elseif pressed("up") or pressed("down") then
+        song.row = clamp(row + (pressed("up") and -1 or 1), 1, Song.voices)
+    elseif pressed("enter") then place(row, column, project.active)
+    elseif pressed("delete") or pressed("backspace") then place(row, column, nil)
+    elseif pressed("l", false) then action("loop")
+    elseif pressed("m", false) then song.muted[row] = not song.muted[row]
+    else return false end
+    return true
+end
+
 local function keyboard()
     local pressed = input.keyp
     if input.key("ctrl") and pressed("n", false) then file_action("New")
     elseif input.key("ctrl") and pressed("o", false) then file_action("Open")
     elseif input.key("ctrl") and pressed("s", false) then file_action(input.key("alt") and "Save As" or "Save")
-    elseif pressed("b", false) then action("bank")
+    elseif pressed("b", false) then action("slots")
     elseif pressed("space", false) then action("play")
+    elseif pressed("t", false) then action(project.song_view and "Sound" or "Song")
+    elseif project.song_view then return song_key(pressed)
     elseif pressed("l", false) then set_steps(state.selected)
     elseif pressed("s", false) then action("scale")
     elseif pressed("tab", false) then action(state.lane % #lanes + 1)
@@ -243,27 +300,62 @@ local function keyboard()
 end
 
 local controls = {
-    {46, 32, "play"}, {80, 32, "loop"}, {114, 18, "-"}, {156, 18, "+"},
-    {176, 42, "select"}, {220, 36, "erase"}, {258, 42, "scale"},
+    {38, 34, "Sound"}, {74, 30, "Song"}, {106, 28, "play"}, {136, 28, "loop"},
+    {166, 16, "-"}, {200, 16, "+"}, {218, 22, "select"}, {242, 22, "erase"}, {266, 34, "scale"},
 }
+local song_controls = {
+    controls[1], controls[2], controls[3], controls[4],
+    {166, 40, "Erase"}, {208, 38, "slots"}, {248, 25, "<"}, {275, 25, ">"},
+}
+
+local function song_touch(t)
+    local song = project
+    notice = nil
+    if t.x < 0 or t.x >= 300 or t.y >= 180 then return end
+    if t.y >= 140 then
+        song.erase = false
+        select_slot(1 + t.x * 16 // 300 + (t.y - 140) // 20 * 16)
+    elseif t.y >= 32 then
+        local row = 1 + (t.y - 32) // 18
+        if t.x < 22 then
+            song.muted[row] = not song.muted[row]
+        elseif t.x < 246 then
+            drag.key, drag.row = "arrange", row
+            if not song.erase then drag.id_to_place = project.active end
+        end
+    end
+end
 
 local function begin_touch(t)
     drag = {id = t.id}
     if t.y < 20 then
-        if t.x < 44 then
+        if t.x < 36 then
             stop()
-            modal = {menu = true, title = string.format("Sound %02d", bank.active), detail = filename(state.path) .. (state.dirty and " *" or "")}
+            local target = project.song_view and project or state
+            local name = project.song_view and not target.path and "Untitled.song" or filename(target.path)
+            modal = {menu = true,
+                title = project.song_view and "Song" or string.format("Sound %02d", project.active),
+                detail = name .. (target.dirty and " *" or "")}
         end
-        for _, c in ipairs(controls) do
-            if t.x >= c[1] and t.x < c[1] + c[2] then action(c[3]) end
+        for _, c in ipairs(project.song_view and song_controls or controls) do
+            if t.x >= c[1] and t.x < c[1] + c[2] then
+                local key, song = c[3], project
+                if key == "Erase" then song.erase = not song.erase
+                elseif key == "<" or key == ">" then
+                    notice = nil
+                    song.column = clamp(song.column + (key == "<" and -8 or 8), 1, Song.columns)
+                else action(key) end
+                break
+            end
         end
+    elseif project.song_view then song_touch(t)
     elseif t.y >= bottom then
         if t.x < 64 then action(t.x // 32 + 1)
         elseif t.x < 84 then action("shorter")
         elseif t.x >= 122 and t.x < 142 then action("longer")
         elseif t.x >= 142 and t.x < 162 then set_steps(state.steps - 1)
         elseif t.x >= 200 and t.x < 220 then set_steps(state.steps + 1) end
-    elseif t.x < left and t.y >= lane_y then action("bank")
+    elseif t.x < left and t.y >= lane_y then action("slots")
     elseif t.x >= left then
         if selecting then drag.key = "select"
         elseif t.y < lane_y then drag.key = "pitch"
@@ -279,6 +371,13 @@ local function touch(t)
     local first = not drag
     if first then begin_touch(t) end
     if t.id ~= drag.id or not drag.key then return first end
+    if drag.key == "arrange" then
+        local column = page_start() + clamp((t.x - 22) // 28 + 1, 1, 8)
+        local prev = drag.column or column
+        for j = prev, column, prev <= column and 1 or -1 do place(drag.row, j, drag.id_to_place) end
+        drag.column = column
+        return true
+    end
     local i = clamp((t.x - left) // cell + 1, 1, steps)
     if drag.key == "select" then
         state.selected = i
@@ -397,68 +496,64 @@ local function update_scale(contact)
     return true
 end
 
-local bank_actions = {"New", "Open", "Save", "Save As", "Copy", "Done"}
-local function draw_bank()
+local slot_actions = {"Copy", "Done"}
+local function draw_slots()
     gfx.cls(panel)
-    local name = bank.path and filename(bank.path) or "Untitled.bank"
-    center(0, 7, 300, "Bank" .. (bank.dirty and "*  " or "   ") .. name:sub(1, 40), text)
-    for id = 1, File.bank_size do
+    local name = project.path and filename(project.path) or "Untitled.song"
+    center(0, 7, 300, "Song" .. (project.dirty and "*  " or "   ") .. name:sub(1, 40), text)
+    for id = 1, Song.slot_count do
         local x, y = 7 + (id - 1) % 8 * 36, 24 + (id - 1) // 8 * 25
-        local sound = bank.slots[id]
+        local sound = project.slots[id]
         local used = sound and sound.used
-        local fill = id == modal.cursor and gold or id == bank.active and mint or used and button or bg
+        local fill = id == modal.cursor and gold or id == project.active and mint or used and button or bg
         gfx.rectfill(x, y, 34, 23, fill)
         center(x, y + 7, 34, string.format("%02d", id),
             (fill == gold or fill == mint) and bg or used and text or muted)
         if used then gfx.rectfill(x + 5, y + 19, 24, 2, fill == button and mint or bg) end
     end
     local hint = modal.copy and "Copy %02d to another slot" or "Sound %02d   /   Underlined slots in use"
-    center(0, 129, 300, string.format(hint, bank.active), modal.copy and gold or muted)
-    for i, label in ipairs(bank_actions) do
-        local x = 7 + (i - 1) * 48
+    center(0, 129, 300, string.format(hint, project.active), modal.copy and gold or muted)
+    for i, label in ipairs(slot_actions) do
+        local x = 7 + (i - 1) * 144
         local on = label == "Copy" and modal.copy
-        gfx.rectfill(x, 146, 46, 27, on and gold or button)
-        center(x, 155, 46, label, on and bg or text)
+        gfx.rectfill(x, 146, 142, 27, on and gold or button)
+        center(x, 155, 142, label, on and bg or text)
     end
 end
 
 local function choose_slot(id)
-    if not modal.copy or id == bank.active then select_slot(id) return end
+    if not modal.copy or id == project.active then select_slot(id) return end
     local function duplicate()
-        bank.slots[id] = File.copy(state)
+        project.slots[id] = File.copy(state)
         select_slot(id)
         changed()
     end
-    if bank.slots[id] and bank.slots[id].used then
+    if project.slots[id] and project.slots[id].used then
         message(string.format("Replace sound %02d?", id),
-            string.format("Copy sound %02d into this slot.", bank.active), "Replace", duplicate)
+            string.format("Copy sound %02d into this slot.", project.active), "Replace", duplicate)
     else
         duplicate()
     end
 end
 
-local function update_bank(t)
+local function update_slots(t)
     local pressed = input.keyp
     local command
     if t and t.x >= 7 and t.x < 295 and t.y >= 24 and t.y < 124 then
         choose_slot(1 + (t.x - 7) // 36 + (t.y - 24) // 25 * 8)
     elseif t and t.x >= 7 and t.x < 295 and t.y >= 146 and t.y < 173 then
-        command = bank_actions[1 + (t.x - 7) // 48]
+        command = slot_actions[1 + (t.x - 7) // 144]
     elseif pressed("enter", false) then choose_slot(modal.cursor)
     elseif pressed("b", false) then command = "Done"
     elseif pressed("c", false) then command = "Copy"
-    elseif pressed("s", false) then command = input.key("alt") and "Save As" or "Save"
-    elseif pressed("o", false) then command = "Open"
-    elseif pressed("n", false) then command = "New"
     else
         local delta = pressed("left") and -1 or pressed("right") and 1
             or pressed("up") and -8 or pressed("down") and 8
         if not delta then return false end
-        modal.cursor = clamp(modal.cursor + delta, 1, File.bank_size)
+        modal.cursor = clamp(modal.cursor + delta, 1, Song.slot_count)
     end
     if command == "Done" then modal = nil
-    elseif command == "Copy" then modal.copy = not modal.copy
-    elseif command then file_action(command, true) end
+    elseif command == "Copy" then modal.copy = not modal.copy end
     return true
 end
 
@@ -485,8 +580,8 @@ local function update_modal(contact)
     drag = contact and {id = contact.id} or nil
     if input.keyp("escape", false) then
         modal = nil
-    elseif modal.bank then
-        return update_bank(press and contact)
+    elseif modal.slots then
+        return update_slots(press and contact)
     elseif modal.scale then
         return update_scale(press and contact)
     elseif press and contact.x >= 22 and contact.x < 278 and contact.y >= 100 and contact.y < 126 then
@@ -517,24 +612,69 @@ local function stepper(x, label, value)
     center(x + 18, 169, 40, value, text)
 end
 
+local function draw_song()
+    local song, start = project, page_start()
+    for j = 0, 7 do
+        center(22 + j * 28, 21, 26, string.format("%02d", start + j + 1), muted)
+    end
+    center(246, 21, 54, "Seconds", muted)
+    for v, track in ipairs(song.tracks) do
+        local y = 32 + (v - 1) * 18
+        gfx.rectfill(0, y, 20, 16, song.muted[v] and gold or button)
+        center(0, y + 4, 20, song.muted[v] and "M" or tostring(v), song.muted[v] and bg or text)
+        for j = 0, 7 do
+            local x, col = 22 + j * 28, start + j + 1
+            local id = track[col]
+            local used = id and project.slots[id] and project.slots[id].used
+            local active = song_player and song_player.cursors[v] == col
+            local selected = song.row == v and song.column == col
+            local fill = active and mint or selected and focus or used and button or panel
+            gfx.rectfill(x, y, 26, 16, fill)
+            center(x, y + 4, 26, id and string.format("%02d", id) or "--",
+                active and bg or used and text or id and gold or muted)
+            if selected then gfx.rectfill(x, y + 14, 26, 2, gold) end
+        end
+        center(246, y + 4, 54, string.format("%.3f", Song.duration(song, v) / 1000), muted)
+    end
+    for id = 1, Song.slot_count do
+        local j = (id - 1) % 16
+        local x, y = (j * 300 + 15) // 16, 140 + (id - 1) // 16 * 20
+        local used = project.slots[id] and project.slots[id].used
+        gfx.rectfill(x, y, 17, 19, id == project.active and blue or used and button or panel)
+        center(x, y + 6, 17, string.format("%02d", id), id == project.active and bg or used and text or muted)
+    end
+    if notice and notice ~= "Saved" then
+        gfx.rectfill(22, 19, 224, 13, panel)
+        center(22, 21, 224, notice, gold)
+    end
+end
+
 draw = function()
     gfx.set_font()
     gfx.clip()
     gfx.fill_pattern(0xffff)
-    if modal and modal.bank then return draw_bank() end
+    if modal and modal.slots then return draw_slots() end
     gfx.cls(bg)
-    gfx.rectfill(0, 0, 44, 18, blue)
-    center(0, 5, 44, state.dirty and "File*" or "File", bg)
-    local labels = {play = playing and "Stop" or "Play", loop = "Loop",
-        select = "Select", erase = "Erase", scale = "Scale"}
-    for _, c in ipairs(controls) do
+    local target = project.song_view and project or state
+    gfx.rectfill(0, 0, 36, 18, blue)
+    center(0, 5, 36, target.dirty and "File*" or "File", bg)
+    local labels = {play = (playing or song_player) and "Stop" or "Play", loop = "Loop",
+        select = "Sel", erase = "Del", scale = "Scale", slots = "Slots"}
+    for _, c in ipairs(project.song_view and song_controls or controls) do
         local x, w, key = c[1], c[2], c[3]
-        local on = key == "loop" and state.loop or key == "play" and playing or key == "select" and selecting
+        local on = key == "loop" and target.loop or key == "play" and (playing or song_player)
+            or key == "Sound" and not project.song_view or key == "Song" and project.song_view
+            or key == "Erase" and project.erase or key == "select" and selecting
             or key == "scale" and scale ~= 1
         gfx.rectfill(x, 0, w, 18, on and mint or button)
         center(x, 5, w, labels[key] or key, on and bg or text)
     end
-    center(132, 5, 24, Sound.name(state.base), text)
+    if project.song_view then
+        draw_song()
+        if modal then draw_modal() end
+        return
+    end
+    center(182, 5, 18, Sound.name(state.base), text)
     local lane = lanes[state.lane]
     for i = 1, steps do draw_column(i, lane) end
     for row = 0, 12 do
@@ -549,8 +689,8 @@ draw = function()
     end
     gfx.rectfill(boundary(state.steps) - 1, grid_y, 1, bottom - grid_y, gold)
     gfx.rectfill(0, lane_y, left - 2, bottom - lane_y, button)
-    center(0, lane_y + 4, left - 2, bank.dirty and "Bank*" or "Bank", text)
-    center(0, bottom - 12, left - 2, string.format("%02d", bank.active), mint)
+    center(0, lane_y + 4, left - 2, project.dirty and "Slots*" or "Slots", text)
+    center(0, bottom - 12, left - 2, string.format("%02d", project.active), mint)
     for i, item in ipairs(lanes) do
         local x = (i - 1) * 32
         gfx.rectfill(x, 154, 30, 26, lane == item and blue or button)
@@ -571,7 +711,6 @@ local function shallow_copy(source)
 end
 
 local function restore_sound(saved)
-    if not saved then return new_sound() end
     local sound = shallow_copy(saved)
     if not saved.length then
         -- Older sessions stored a duration per note. Keep the selected step's timing.
@@ -590,14 +729,22 @@ end
 
 function init(saved, explicit_args)
     if saved and saved.slots then
-        bank = shallow_copy(saved)
-        bank.slots = shallow_copy(saved.slots)
+        -- Older sessions held the arrangement separately from its sound slots.
+        project = shallow_copy(saved.song or (saved.tracks and saved) or Song.new())
+        project.slots = shallow_copy(saved.slots)
+        project.active, project.song_view = saved.active, saved.song_view
+        if saved.dirty or (not saved.tracks and not project.path) then project.dirty = true end
     else
-        bank = {active = 1, slots = {[1] = restore_sound(saved)}, dirty = saved ~= nil}
+        project = Song.new()
+        if saved then
+            project.slots[1] = restore_sound(saved)
+            project.dirty = true
+        end
     end
-    select_slot(bank.active)
+    select_slot(project.active)
     if launch_path and (not saved or explicit_args) then
-        open_file(os.path(launch_path), launch_path:lower():sub(-5) == ".bank")
+        local ext = launch_path:lower():sub(-5)
+        open_file(os.path(launch_path), ext == ".song")
     end
     draw()
 end
@@ -605,6 +752,7 @@ end
 function update(dt)
     local contact = input.touch()[1]
     if playing then playing:advance(dt) end
+    if song_player then song_player:advance(dt) end
     local dirty
     if modal then
         dirty = update_modal(contact)
@@ -617,11 +765,21 @@ function update(dt)
         if current ~= position then position, dirty = current, true end
         if not current then playing, notice, dirty = nil, err, true end
     end
+    if song_player then
+        local running, err, moved = song_player:schedule(project)
+        if running then
+            if notice == "Empty song" then notice = nil end
+            dirty = dirty or moved
+        else
+            if err then stop() notice = err end
+            song_player, dirty = nil, true
+        end
+    end
     if dirty then draw() end
 end
 
 function save_state()
-    return bank
+    return project
 end
 
 function deinit()

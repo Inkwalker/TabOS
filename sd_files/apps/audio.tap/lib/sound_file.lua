@@ -1,5 +1,6 @@
 local Sound = require("sound")
-local File = {bank_size = 32}
+local Song = require("song")
+local File = {}
 
 local function index_of(values, value)
     for i, item in ipairs(values) do
@@ -51,17 +52,18 @@ function File.copy(sound)
     return decode(encode(sound))
 end
 
-function File.read(path, is_bank)
+function File.read(path, is_song)
     local info, err = fs.stat(path)
     if not info or info.type ~= "file" then return nil, err or "Choose a file" end
     local data, failure = fs.read_table(path)
     if not data then return nil, failure end
     local result
-    if is_bank then
-        if data.version ~= 1 or type(data.slots) ~= "table" then return nil, "Invalid sound bank" end
-        result = {slots = {}, active = 1}
+    if is_song then
+        if data.version ~= 1 or type(data.slots) ~= "table" then return nil, "Invalid song file" end
+        result, err = Song.decode(data)
+        if not result then return nil, err or "Invalid song arrangement" end
         for id, item in pairs(data.slots) do
-            if not integer(id, 1, File.bank_size) then return nil, "Invalid bank slot" end
+            if not integer(id, 1, Song.slot_count) then return nil, "Invalid sound slot" end
             local sound, problem = decode(item)
             if not sound then return nil, "Slot " .. id .. " - " .. problem end
             sound.used = true
@@ -87,7 +89,7 @@ function File.write(path, expected, state)
         return nil, "File already exists. Use Save As."
     end
     if not state.slots then return fs.write_table(path, encode(state)) end
-    local data = {version = 1, slots = {}}
+    local data = {version = 1, slots = {}, tracks = state.tracks, loop = state.loop}
     for id, sound in pairs(state.slots) do
         if sound.used then data.slots[id] = encode(sound) end
     end
