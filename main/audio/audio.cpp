@@ -251,6 +251,38 @@ void publish_voice_state(const std::array<Voice, voice_count>& voices)
     mixer_busy_voices.store(busy);
 }
 
+// M5Unified configures both pins on the Tab5's first PI4IO expander.
+// The headphones share the codec output, so only switch the amplifier.
+constexpr TickType_t jack_poll_interval = pdMS_TO_TICKS(25);
+std::atomic<JackState> jack_state{JackState::Unknown};
+
+struct SpeakerRoute {
+    bool speaker_enabled = true; // M5.Speaker.begin() enables the amplifier.
+    bool previous_unplugged = true; // Accept the first valid boot sample immediately.
+
+    void update()
+    {
+        constexpr uint8_t hp_det = 7;
+        constexpr uint8_t spk_en = 1;
+        auto& io = M5.getIOExpander(0);
+        bool plugged;
+        const bool valid = io.getInputLevel(hp_det, &plugged);
+        const bool unplugged = valid && !plugged;
+        // Mute immediately on insertion or a failed read. Require two clear
+        // samples before re-enabling the speaker to filter contact bounce.
+        const bool enable = unplugged && previous_unplugged;
+        previous_unplugged = unplugged;
+        if (!valid) {
+            jack_state.store(JackState::Unknown);
+        } else if (plugged || enable) {
+            jack_state.store(plugged ? JackState::Connected : JackState::Disconnected);
+        }
+        if (enable != speaker_enabled && io.digitalWrite(spk_en, enable)) {
+            speaker_enabled = enable;
+        }
+    }
+};
+
 void task(void* context)
 {
     auto config = M5.Speaker.config();
@@ -266,9 +298,13 @@ void task(void* context)
     ToneInstrument::initialize_wavetables();
 
     const bool started = M5.Speaker.begin();
-    if (!started) {
+    SpeakerRoute route;
+    if (started) {
+        route.update();
+    } else {
         M5.Speaker.end();
     }
+    TickType_t last_poll = xTaskGetTickCount();
     mixer_task = xTaskGetCurrentTaskHandle();
     ready.store(started);
     xTaskNotify(static_cast<TaskHandle_t>(context), started, eSetValueWithOverwrite);
@@ -282,12 +318,17 @@ void task(void* context)
         // the next playRaw call can wait for a slot without overwriting PCM.
         std::array<std::array<int16_t, block_samples>, 3> buffers;
         for (std::size_t block = 0;;) {
+            const auto elapsed = xTaskGetTickCount() - last_poll;
+            if (elapsed >= jack_poll_interval) {
+                route.update();
+                last_poll = xTaskGetTickCount();
+            }
             dispatch_commands(voices, master_volume);
 
             if (std::all_of(voices.begin(), voices.end(), [](const Voice& voice) { return voice.idle(); })) {
                 publish_voice_state(voices);
                 // A notification stays pending even if a command arrives just before the wait.
-                xTaskNotifyWait(0, 0, nullptr, portMAX_DELAY);
+                xTaskNotifyWait(0, 0, nullptr, jack_poll_interval);
                 continue;
             }
 
@@ -384,6 +425,11 @@ bool post(Action action, std::size_t voice, double value, Waveform waveform, boo
     Command command{action, voice, value, waveform};
     command.finish_playback = finish_playback;
     return enqueue(command);
+}
+
+JackState headphone_state()
+{
+    return ready.load() ? jack_state.load() : JackState::Unknown;
 }
 
 bool is_idle(std::size_t voice)

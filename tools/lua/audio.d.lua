@@ -53,6 +53,10 @@ function audio.stop(voice, finish_playback) end
 ---@return boolean idle False when audio is unavailable.
 function audio.idle(voice) end
 
+---Check the 3.5 mm headphone jack, even when playback is idle.
+---@return boolean? connected True if plugged in, false if unplugged, nil if unavailable.
+function audio.headphones() end
+
 ---Read the one-based index of the current sound-effect note, including jumps.
 ---@param voice integer Voice number (1–6).
 ---@return integer position 1 during a standalone tone, or 0 when no synthesized note is playing.

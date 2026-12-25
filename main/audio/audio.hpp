@@ -37,6 +37,8 @@ bool post(Action action, std::size_t voice, double value = 0, Waveform waveform 
           bool finish_playback = false);
 // all_voices checks whether any voice is idle. Returns false if audio is unavailable.
 bool is_idle(std::size_t voice);
+enum class JackState { Unknown, Connected, Disconnected };
+JackState headphone_state();
 // Returns the one-based note index, or zero when no synthesized note is playing.
 unsigned position(std::size_t voice);
 // Duration is in seconds. Volume is the oscillator gain (0..1), scaled by voice gain.

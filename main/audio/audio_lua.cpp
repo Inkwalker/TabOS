@@ -267,6 +267,17 @@ int idle(lua_State* state)
     return 1;
 }
 
+int headphones(lua_State* state)
+{
+    const auto jack = headphone_state();
+    if (jack == JackState::Unknown) {
+        lua_pushnil(state);
+    } else {
+        lua_pushboolean(state, jack == JackState::Connected);
+    }
+    return 1;
+}
+
 int get_position(lua_State* state)
 {
     lua_pushinteger(state, position(check_voice(state)));
@@ -296,6 +307,7 @@ int push_audio_table(lua_State* state)
         {"sfx", sfx},
         {"stop", stop},
         {"idle", idle},
+        {"headphones", headphones},
         {"position", get_position},
         {"set_frequency", command<Action::SetFrequency>},
         {"set_waveform", command<Action::SetWaveform>},
