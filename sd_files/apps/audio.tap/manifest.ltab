@@ -1,0 +1,5 @@
+{
+    name = "Audio Editor",
+    window = true,
+    file_extensions = {".sfx"},
+}

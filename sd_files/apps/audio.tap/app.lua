@@ -1,0 +1,414 @@
+local launch_path = ...
+local Sound = require("sound")
+local Playback = require("playback")
+local File = require("sound_file")
+local bg, panel, button = gfx.rgb(9,15,24), gfx.rgb(18,28,42), gfx.rgb(42,65,88)
+local text, muted, blue = gfx.rgb(235,242,250), gfx.rgb(160,178,200), gfx.rgb(108,205,255)
+local mint, gold, focus = gfx.rgb(118,227,188), gfx.rgb(255,203,115), gfx.rgb(36,59,80)
+-- Seven-pixel waveform previews, in Sound.waves order.
+local wave_shapes = {
+    {3, 1, 0, 3, 6, 5, 3}, {0, 0, 0, 6, 6, 6, 0}, {6, 5, 4, 3, 2, 1, 0},
+    {3, 1, 1, 3, 5, 5, 3}, {6, 3, 0, 3, 6, 3, 6}, {2, 6, 1, 4, 0, 5, 3}, {3, 0, 3, 6, 3, 1, 3},
+}
+local lanes = {
+    {label = "Volume", key = "volume", min = 0, max = 100, step = 5},
+    {label = "Waveform", key = "wave", min = 1, max = #Sound.waves, step = 1},
+}
+local cell, steps = 8, 32
+local grid_width = cell * steps
+local left, grid_y, bottom = 300 - grid_width, 20, 153
+local lane_y = grid_y + 13 * cell
+local state, drag, notice, selecting
+local draw, modal
+local playing, position
+
+local function clamp(v, lo, hi)
+    return math.max(lo, math.min(hi, v))
+end
+
+local function boundary(j)
+    return left + j * cell
+end
+
+local function stop()
+    if playing then audio.stop(1) end
+    playing, position = nil, nil
+end
+
+local function filename(path)
+    return path and path:match("[^/]+$") or "Untitled.sfx"
+end
+
+local function message(title, detail, accept, callback)
+    modal = {title = title, detail = detail or "", accept = accept, callback = callback}
+end
+
+local function new_sound()
+    return {notes = Sound.new(), base = 60, selected = 1, lane = 1, loop = false, length = 7, dirty = false}
+end
+
+local function replace_sound(next_state, status)
+    local function replace()
+        state, notice, selecting = next_state, status, false
+    end
+    if state.dirty then
+        message("Discard unsaved edits?", filename(state.path), "Discard", replace)
+    else
+        replace()
+    end
+end
+
+local function open_file(path)
+    local loaded, err = File.read(path)
+    if not loaded then message("Open failed", err) return end
+    replace_sound(loaded, "Opened")
+end
+
+local function write_file(path, expected)
+    local ok, err = File.write(path, expected, state)
+    if not ok then message("Save failed", err) return end
+    state.path, state.source, state.dirty = path, fs.stat(path), false
+    notice = "Saved"
+    if err then message("Saved with warning", err) end
+end
+
+local function save_as(path)
+    if path:lower():sub(-4) ~= ".sfx" then path = path .. ".sfx" end
+    local existing, err, code = fs.stat(path)
+    if existing and existing.type == "file" then
+        message("Replace existing file?", filename(path), "Replace", function() write_file(path, existing) end)
+    elseif existing or code ~= 2 then
+        message("Save failed", err or "Choose a file destination")
+    else
+        write_file(path)
+    end
+end
+
+local function file_action(command)
+    stop()
+    modal, notice = nil, nil
+    if command == "New" then
+        replace_sound(new_sound())
+        return
+    end
+    local path = state.path
+    local writable = path and path:sub(1, 4) == "/sd/"
+    if command == "Save" and writable and state.source and path:lower():sub(-4) == ".sfx" then
+        write_file(path, state.source)
+        return
+    end
+    if not os.file_dialog then message("File picker unavailable") return end
+    local opening = command == "Open"
+    local options = {mode = opening and "open" or "save", directory = "/sd"}
+    if path and (opening or writable) then options.directory = path:match("^(.+)/[^/]+$") end
+    if not opening then options.root, options.name = "/sd", filename(path) end
+    local queued, err = os.file_dialog(options, function(file, failure)
+        drag = nil
+        if failure then message("File picker failed", failure)
+        elseif file then
+            if opening then open_file(file) else save_as(file) end
+        end
+        draw()
+    end)
+    if not queued then message("File picker failed", err) end
+end
+
+local function play()
+    if Sound.last_step(state.notes) == 0 then notice = "Draw a pitch" return end
+    playing = Playback.new()
+end
+
+local function action(key)
+    notice = nil
+    if key == "play" then
+        if playing then stop() else play() end
+    elseif key == "loop" then
+        state.dirty = true
+        state.loop = not state.loop
+    elseif key == "select" then
+        selecting = not selecting
+    elseif key == "erase" then
+        if state.notes[state.selected].volume ~= 0 then state.dirty = true end
+        state.notes[state.selected].volume = 0
+    elseif key == "-" or key == "+" then
+        state.base = clamp(state.base + (key == "+" and 12 or -12), 12, 108)
+    elseif key == "shorter" or key == "longer" then
+        local length = clamp(state.length + (key == "longer" and 1 or -1), 1, #Sound.lengths)
+        if length ~= state.length then state.dirty = true end
+        state.length = length
+    else
+        state.lane = key
+    end
+end
+
+local function edit(i, key, value)
+    notice = nil
+    state.selected = i
+    local note = state.notes[i]
+    if note[key] ~= value or (key == "pitch" and note.volume == 0) then state.dirty = true end
+    note[key] = value
+    if key == "pitch" and note.volume == 0 then note.volume = 50 end
+end
+
+local function keyboard()
+    local pressed = input.keyp
+    if input.key("ctrl") and pressed("n", false) then file_action("New")
+    elseif input.key("ctrl") and pressed("o", false) then file_action("Open")
+    elseif input.key("ctrl") and pressed("s", false) then file_action(input.key("alt") and "Save As" or "Save")
+    elseif pressed("space", false) then action("play")
+    elseif pressed("tab", false) then action(state.lane % #lanes + 1)
+    elseif pressed("delete") or pressed("backspace") then action("erase")
+    elseif pressed("left") or pressed("right") then
+        state.selected = clamp(state.selected + (pressed("left") and -1 or 1), 1, 32)
+    elseif pressed("up") or pressed("down") then
+        if input.key("shift") then return false end
+        local delta = pressed("up") and 1 or -1
+        local i, lane = state.selected, lanes[state.lane]
+        local n = state.notes[i]
+        if input.key("ctrl") then
+            edit(i, lane.key, clamp(n[lane.key] + delta * lane.step, lane.min, lane.max))
+        else
+            local pitch = clamp(n.pitch + delta, 12, 120)
+            edit(i, "pitch", pitch)
+            if pitch < state.base or pitch > state.base + 12 then
+                state.base = math.min(108, pitch // 12 * 12)
+            end
+        end
+    else
+        return false
+    end
+    return true
+end
+
+local controls = {
+    {46, 38, "play"}, {86, 38, "loop"}, {126, 22, "-"}, {174, 22, "+"},
+    {198, 56, "select"}, {256, 44, "erase"},
+}
+
+local function begin_touch(t)
+    drag = {id = t.id}
+    if t.y < 20 then
+        if t.x < 44 then
+            stop()
+            modal = {menu = true, title = "Sound", detail = filename(state.path) .. (state.dirty and " *" or "")}
+        end
+        for _, c in ipairs(controls) do
+            if t.x >= c[1] and t.x < c[1] + c[2] then action(c[3]) end
+        end
+    elseif t.y >= bottom then
+        if t.x < 112 then action(t.x // 56 + 1)
+        elseif t.x < 136 then action("shorter")
+        elseif t.x >= 182 and t.x < 206 then action("longer") end
+    elseif t.x >= left then
+        if selecting then drag.key = "select"
+        elseif t.y < lane_y then drag.key = "pitch"
+        else
+            drag.lane = lanes[state.lane]
+            drag.key = drag.lane.key
+        end
+    end
+end
+
+local function touch(t)
+    if not t then drag = nil return false end
+    local first = not drag
+    if first then begin_touch(t) end
+    if t.id ~= drag.id or not drag.key then return first end
+    local i = clamp((t.x - left) // cell + 1, 1, steps)
+    if drag.key == "select" then
+        state.selected = i
+        return true
+    end
+    local value
+    if drag.key == "pitch" then
+        value = state.base + clamp((lane_y - 1 - t.y) // cell, 0, 12)
+    else
+        local lane = drag.lane
+        local fraction = clamp((bottom - 1 - t.y) / (bottom - lane_y - 1), 0, 1)
+        value = lane.min + math.floor(fraction * (lane.max - lane.min) / lane.step + 0.5) * lane.step
+    end
+    if drag.i == i and drag.value == value then return false end
+    -- Fill columns skipped between input polls, in either direction.
+    if drag.i and drag.i ~= i then
+        local direction = i > drag.i and 1 or -1
+        for j = drag.i + direction, i - direction, direction do
+            local v = drag.value + (value - drag.value) * (j - drag.i) / (i - drag.i)
+            local step = drag.lane and drag.lane.step or 1
+            -- Waveforms are categories, so don't invent intermediate instruments.
+            edit(j, drag.key, drag.key == "wave" and drag.value or math.floor(v / step + 0.5) * step)
+        end
+    end
+    edit(i, drag.key, value)
+    drag.i, drag.value = i, value
+    return true
+end
+
+local function center(x, y, w, label, color)
+    gfx.print(x + (w - #label * 6) // 2, y, label, color)
+end
+
+local function draw_column(i, lane)
+    local x = boundary(i - 1)
+    local width = cell - 1
+    local n = state.notes[i]
+    local selected = i == state.selected
+    local active = playing and position == i
+    local color = selected and gold or mint
+    gfx.rectfill(x, grid_y, width, bottom - grid_y, active and button or selected and focus or panel)
+    if active then gfx.rectfill(x, grid_y, 1, bottom - grid_y, mint) end
+    if selected then gfx.rectfill(x, grid_y - 2, width, 2, gold) end
+    if n.volume > 0 then
+        local offset = n.pitch - state.base
+        if offset < 0 or offset > 12 then
+            center(x, offset < 0 and lane_y - 10 or grid_y + 1, width, offset < 0 and "v" or "^", color)
+        else
+            gfx.rectfill(x, grid_y + (12 - offset) * cell, width, cell - 1, color)
+        end
+    end
+    local value = n[lane.key]
+    local range = bottom - lane_y - 4
+    local h = math.floor((value - lane.min) / (lane.max - lane.min) * range + 0.5)
+    local ink = selected and gold or blue
+    if lane.key == "wave" then
+        gfx.rectfill(x, bottom - 4 - h, width, 4, ink)
+        local y = h > range // 2 and bottom - 11 or lane_y + 3
+        for j, v in ipairs(wave_shapes[value]) do gfx.rectfill(x + j - 1, y + v, 1, 2, text) end
+    elseif value > 0 then
+        h = math.max(2, h)
+        gfx.rectfill(x + 1, bottom - h, width - 2, h, ink)
+    end
+end
+
+local menu_items = {"New", "Open", "Save", "Save As", "Cancel"}
+
+local function draw_modal()
+    gfx.rectfill(16, 44, 268, 92, blue)
+    gfx.rectfill(17, 45, 266, 90, panel)
+    center(18, 54, 264, modal.title, text)
+    local detail = modal.detail:gsub("%c", " ")
+    if #detail > 84 then detail = detail:sub(1, 38) .. "..." .. detail:sub(-42) end
+    if #detail > 0 then center(18, 72, 264, detail:sub(1, 42), muted) end
+    if #detail > 42 then center(18, 83, 264, detail:sub(43), muted) end
+    local items = modal.menu and menu_items or (modal.accept and {"Cancel", modal.accept} or {"OK"})
+    local width = 256 // #items
+    for i, label in ipairs(items) do
+        local x = 22 + (i - 1) * width
+        gfx.rectfill(x, 100, width - 2, 26, label == modal.accept and gold or button)
+        center(x, 109, width - 2, label, label == modal.accept and bg or text)
+    end
+end
+
+local function update_modal(contact)
+    local press = contact and not drag
+    drag = contact and {id = contact.id} or nil
+    if input.keyp("escape", false) then
+        modal = nil
+    elseif press and contact.x >= 22 and contact.x < 278 and contact.y >= 100 and contact.y < 126 then
+        local dialog = modal
+        modal = nil
+        if dialog.menu then
+            local command = menu_items[(contact.x - 22) // (256 // #menu_items) + 1]
+            if command and command ~= "Cancel" then file_action(command) end
+        elseif dialog.callback and contact.x >= 150 then
+            dialog.callback()
+        end
+    elseif input.keyp("enter", false) and not modal.menu then
+        local callback = modal.callback
+        modal = nil
+        if callback then callback() end
+    else
+        return
+    end
+    draw()
+end
+
+draw = function()
+    gfx.set_font()
+    gfx.clip()
+    gfx.fill_pattern(0xffff)
+    gfx.cls(bg)
+    gfx.rectfill(0, 0, 44, 18, blue)
+    center(0, 5, 44, state.dirty and "File*" or "File", bg)
+    local labels = {play = playing and "Stop" or "Play", loop = "Loop",
+        select = "Select", erase = "Erase"}
+    for _, c in ipairs(controls) do
+        local x, w, key = c[1], c[2], c[3]
+        local on = key == "loop" and state.loop or key == "play" and playing or key == "select" and selecting
+        gfx.rectfill(x, 0, w, 18, on and mint or button)
+        center(x, 5, w, labels[key] or key, on and bg or text)
+    end
+    center(148, 5, 26, Sound.name(state.base), text)
+    local lane = lanes[state.lane]
+    for i = 1, steps do draw_column(i, lane) end
+    for row = 0, 12 do
+        local y = grid_y + row * cell
+        gfx.rectfill(left, y + cell - 1, grid_width, 1, row == 12 and blue or bg)
+        if row == 0 or row == 3 or row == 5 or row == 8 or row == 10 or row == 12 then
+            center(0, y, left, Sound.name(state.base + 12 - row), muted)
+        end
+    end
+    for j = 0, steps - 1, 4 do
+        gfx.rectfill(boundary(j) - 1, grid_y, 1, bottom - grid_y, j % 8 == 0 and muted or button)
+    end
+    local units = {{"100", "0"}, {"Ph", "Sin"}}
+    center(0, lane_y + 1, left, units[state.lane][1], muted)
+    center(0, bottom - 10, left, units[state.lane][2], muted)
+    for i, item in ipairs(lanes) do
+        local x = (i - 1) * 56
+        gfx.rectfill(x, 154, 54, 26, lane == item and blue or button)
+        center(x, 163, 54, item.label, lane == item and bg or text)
+    end
+    gfx.rectfill(112, 154, 23, 26, button)
+    gfx.rectfill(183, 154, 23, 26, button)
+    center(112, 163, 23, "-", text)
+    center(183, 163, 23, "+", text)
+    center(135, 156, 48, "Step", muted)
+    center(135, 169, 48, Sound.lengths[state.length] .. " ms", text)
+    local n = state.notes[state.selected]
+    gfx.print(210, 156, string.format("#%02d %s %d%%", state.selected, Sound.name(n.pitch), n.volume), gold)
+    gfx.print(210, 169, notice or Sound.waves[n.wave], text)
+    if modal then draw_modal() end
+end
+
+function init(saved, explicit_args)
+    state = saved or new_sound()
+    if saved and not saved.length then
+        -- Older sessions stored a duration per note. Keep the selected step's timing.
+        state = {notes = Sound.new(), base = saved.base, selected = saved.selected,
+            lane = saved.lane == 3 and 1 or saved.lane, loop = saved.loop,
+            length = saved.notes[saved.selected].length}
+        for i, n in ipairs(saved.notes) do
+            state.notes[i] = {pitch = n.pitch, volume = n.volume, wave = n.wave}
+        end
+    end
+    if saved and not saved.path and saved.dirty == nil then
+        local copy = {}
+        for k, v in pairs(state) do copy[k] = v end
+        copy.dirty = true
+        state = copy
+    end
+    if launch_path and (not saved or explicit_args) then open_file(os.path(launch_path)) end
+    draw()
+end
+
+function update(dt)
+    local contact = input.touch()[1]
+    if modal then update_modal(contact) return end
+    if playing then playing:advance(dt) end
+    local dirty = touch(contact)
+    if not contact and keyboard() then dirty = true end
+    if playing then
+        local current, err = playing:schedule(state)
+        if current ~= position then position, dirty = current, true end
+        if not current then playing, notice, dirty = nil, err, true end
+    end
+    if dirty then draw() end
+end
+
+function save_state()
+    return state
+end
+
+function deinit()
+    stop()
+end

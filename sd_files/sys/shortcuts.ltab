@@ -3,6 +3,7 @@
     "/sd/apps/code.tap",
     "/sd/apps/sprite.tap",
     "/sd/apps/font.tap",
+    "/sd/apps/audio.tap",
     "/sd/apps/clock.tap",
     "/sd/apps/bricks.tap",
 }
